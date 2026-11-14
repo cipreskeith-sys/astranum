@@ -29,16 +29,19 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         new Color(120,80,50), new Color(140,100,30), new Color(20,5,60), new Color(120,40,20),
         new Color(120,80,40), new Color(90,80,50), new Color(40,90,120), new Color(5,5,30)};
 
-    enum State { INTRO, MENU, MODE_SELECT, SOLO_LEVELS, PROFILE, HOWTO, LEVELS, LEVEL_INTRO, PLAYING, PAUSED, REVIVE, LEVEL_COMPLETE, GAME_OVER, VICTORY }
+    enum State { INTRO, AUTH, ACCOUNT, ACCOUNT_FORM, MENU, MODE_SELECT, SOLO_LEVELS, PROFILE, HOWTO, LEVELS, LEVEL_INTRO, PLAYING, PAUSED, REVIVE, LEVEL_COMPLETE, GAME_OVER, VICTORY }
     enum Mode { SOLO, COOP, VERSUS }
 
-    static final int MENU_ITEMS = 5;
+    static final int MENU_ITEMS = 7;
 
     // ============ CORE ============
     JFrame frame;
     javax.swing.Timer timer;
     Random rnd = new Random();
-    Preferences prefs = Preferences.userNodeForPackage(ASTRANUM.class);
+    Preferences prefs = Preferences.userNodeForPackage(ASTRANUM.class);   // only used for the local co-op partner (P2)
+    AccountManager accounts = new AccountManager();
+    Account account;          // null until the player logs in / continues as guest
+    int starsReported = 0;
 
     State state = State.INTRO;
     Mode mode = Mode.SOLO;
@@ -152,13 +155,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         addKeyListener(this); addMouseListener(this); addMouseMotionListener(this);
 
         try {
-            highScore = prefs.getInt("astranumHigh", 0);
-            unlockedLevel = Math.max(1, Math.min(MAX_LEVEL, prefs.getInt("astranumUnlocked", 1)));
-            p1Name = prefs.get("p1Name", "PLAYER 1");
             p2Name = prefs.get("p2Name", "PLAYER 2");
-            p1Suit = new Color(prefs.getInt("p1Suit", p1Suit.getRGB()), true);
             p2Suit = new Color(prefs.getInt("p2Suit", p2Suit.getRGB()), true);
-            p1Visor = new Color(prefs.getInt("p1Visor", p1Visor.getRGB()), true);
             p2Visor = new Color(prefs.getInt("p2Visor", p2Visor.getRGB()), true);
         } catch (Exception ignored) {}
 
@@ -184,7 +182,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         soundBtn.addActionListener(e->toggleSound());
         menuBtn.addActionListener(e->goMenu());
         restartBtn.addActionListener(e->startGame(level));
-        exitBtn.addActionListener(e->System.exit(0));
+        exitBtn.addActionListener(e->{ syncAccount(); System.exit(0); });
         bottomPanel.add(pauseBtn); bottomPanel.add(restartBtn);
         bottomPanel.add(soundBtn); bottomPanel.add(menuBtn); bottomPanel.add(exitBtn);
     }
@@ -210,6 +208,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     // FLOW
     // ============================================================
     void goMenu(){
+        if (account == null){ goAuth(); return; }
+        syncAccount();
         hideRevive();
         state = State.MENU; level = 1; menuIndex = 0;
         p1Up=p1Down=p2Up=p2Down=false;
@@ -219,8 +219,11 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void startGame(int fromLevel){
+        if (account == null){ goAuth(); return; }
+        flushStats();
+        account.recordGame();
         score = 0; score2 = 0; lives = 3; lives2 = 3;
-        starsCollected = 0; crystalsCollected = 0;
+        starsCollected = 0; crystalsCollected = 0; starsReported = 0;
         reviveCount = 0; mathCombo = 0; bestCombo = 0;
         p1Alive = p2Alive = true;
         sh1=mg1=sp1=db1=sh2=mg2=sp2=db2=false;
@@ -292,14 +295,33 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         state = (level >= MAX_LEVEL) ? State.VICTORY : State.LEVEL_COMPLETE;
     }
 
+    /** Saves local settings (co-op partner) and the active account's progress. */
     void save(){
         try {
-            prefs.putInt("astranumHigh", highScore);
-            prefs.putInt("astranumUnlocked", unlockedLevel);
-            prefs.put("p1Name", p1Name); prefs.put("p2Name", p2Name);
-            prefs.putInt("p1Suit", p1Suit.getRGB()); prefs.putInt("p2Suit", p2Suit.getRGB());
-            prefs.putInt("p1Visor", p1Visor.getRGB()); prefs.putInt("p2Visor", p2Visor.getRGB());
+            prefs.put("p2Name", p2Name);
+            prefs.putInt("p2Suit", p2Suit.getRGB());
+            prefs.putInt("p2Visor", p2Visor.getRGB());
         } catch (Exception ignored) {}
+        syncAccount();
+    }
+
+    /** Copies in-game progress into the Account object and writes it to disk (registered players only). */
+    void syncAccount(){
+        if (account == null) return;
+        flushStats();
+        account.setDisplayName(p1Name);
+        p1Name = account.getDisplayName();
+        account.setSuitRGB(p1Suit.getRGB());
+        account.setVisorRGB(p1Visor.getRGB());
+        account.submitScore(highScore);
+        account.unlockLevel(unlockedLevel);
+        accounts.save();
+    }
+
+    void flushStats(){
+        if (account == null) return;
+        account.addStars(starsCollected - starsReported);
+        starsReported = starsCollected;
     }
 
     // ============================================================
@@ -309,6 +331,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         frameCount++;
         switch (state){
             case INTRO: updateIntro(); break;
+            case AUTH: case ACCOUNT: case ACCOUNT_FORM:
             case MENU: case MODE_SELECT: case SOLO_LEVELS: case PROFILE: case HOWTO: case LEVELS:
                 updateBackdrop(1.4); break;
             case LEVEL_INTRO: updateLevelIntro(); break;
@@ -440,40 +463,18 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void updateObjects(){
         int sp = scrollSpeed();
-        for (Asteroid a:asteroids) a.x -= sp;
-        for (Comet c:comets) c.x -= sp+3;
+        for (SpaceObject o : allObjects(asteroids,comets,stars,crystals,powerUps,flares)) o.update(sp);
         for (Star s:stars){
-            s.x -= sp;
             if (mg1 && p1Alive){ int dx=p1X-s.x, dy=p1Y-s.y; if (Math.abs(dx)<260&&Math.abs(dy)<260){ s.x+=dx/7; s.y+=dy/7; } }
         }
-        for (Crystal c:crystals) c.x -= sp;
-        for (PowerUp p:powerUps) p.x -= sp;
-        for (SolarFlare f:flares) f.x -= sp+1;
-
-        asteroids.removeIf(a->a.x<-100);
-        comets.removeIf(c->c.x<-150);
-        stars.removeIf(s->s.x<-50);
-        crystals.removeIf(c->c.x<-50);
-        powerUps.removeIf(p->p.x<-80);
-        flares.removeIf(f->f.x<-200);
+        removeOffscreen(asteroids,comets,stars,crystals,powerUps,flares);
 
         if (mode==Mode.VERSUS){
-            for (Asteroid a:asteroidsP2) a.x -= sp;
-            for (Comet c:cometsP2) c.x -= sp+3;
+            for (SpaceObject o : allObjects(asteroidsP2,cometsP2,starsP2,crystalsP2,powerUpsP2,flaresP2)) o.update(sp);
             for (Star s:starsP2){
-                s.x -= sp;
                 if (mg2 && p2Alive){ int dx=p2X-s.x, dy=p2Y-s.y; if (Math.abs(dx)<260&&Math.abs(dy)<260){ s.x+=dx/7; s.y+=dy/7; } }
             }
-            for (Crystal c:crystalsP2) c.x -= sp;
-            for (PowerUp p:powerUpsP2) p.x -= sp;
-            for (SolarFlare f:flaresP2) f.x -= sp+1;
-
-            asteroidsP2.removeIf(a->a.x<-100);
-            cometsP2.removeIf(c->c.x<-150);
-            starsP2.removeIf(s->s.x<-50);
-            crystalsP2.removeIf(c->c.x<-50);
-            powerUpsP2.removeIf(p->p.x<-80);
-            flaresP2.removeIf(f->f.x<-200);
+            removeOffscreen(asteroidsP2,cometsP2,starsP2,crystalsP2,powerUpsP2,flaresP2);
         }
 
         for (Explosion ex:explosions) ex.life--;
@@ -1009,6 +1010,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     String statusText(){
         switch (state){
             case INTRO: return "LOADING...";
+            case AUTH: return "LOGIN";
+            case ACCOUNT: return "MY ACCOUNT";
+            case ACCOUNT_FORM: return "ACCOUNT";
             case MENU: return "MENU";
             case MODE_SELECT: return "CHOOSE MODE";
             case SOLO_LEVELS: return "SELECT PLANET";
@@ -1186,6 +1190,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
 
         switch (state){
+            case AUTH: drawAuth(g2); break;
+            case ACCOUNT: drawAccount(g2); break;
+            case ACCOUNT_FORM: drawAccountForm(g2); break;
             case MENU: drawMenu(g2); break;
             case MODE_SELECT: drawModeSelect(g2); break;
             case SOLO_LEVELS: drawSoloLevels(g2); break;
@@ -1310,12 +1317,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void drawObjects3D(Graphics2D g2){
         java.util.List<Drawable> list = new java.util.ArrayList<>();
-        for (Asteroid a:asteroids) list.add(new Drawable(a.x+a.size/2, ()->a.draw(g2)));
-        for (Comet c:comets) list.add(new Drawable(c.x+12, ()->c.draw(g2)));
-        for (Star s:stars) list.add(new Drawable(s.x+12, ()->s.draw(g2)));
-        for (Crystal c:crystals) list.add(new Drawable(c.x+11, ()->c.draw(g2)));
-        for (PowerUp p:powerUps) list.add(new Drawable(p.x+19, ()->p.draw(g2)));
-        for (SolarFlare f:flares) list.add(new Drawable(f.x+50, ()->f.draw(g2)));
+        for (SpaceObject o : allObjects(asteroids,comets,stars,crystals,powerUps,flares))
+            list.add(new Drawable(o.centerX(), ()->o.draw(g2)));
         for (Explosion e:explosions) list.add(new Drawable(e.x, ()->e.draw(g2)));
         list.sort((a,b) -> Double.compare(b.depth, a.depth));
         for (Drawable d:list) d.paint.run();
@@ -1323,14 +1326,22 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void drawObjects3DP2(Graphics2D g2){
         java.util.List<Drawable> list = new java.util.ArrayList<>();
-        for (Asteroid a:asteroidsP2) list.add(new Drawable(a.x+a.size/2, ()->a.draw(g2)));
-        for (Comet c:cometsP2) list.add(new Drawable(c.x+12, ()->c.draw(g2)));
-        for (Star s:starsP2) list.add(new Drawable(s.x+12, ()->s.draw(g2)));
-        for (Crystal c:crystalsP2) list.add(new Drawable(c.x+11, ()->c.draw(g2)));
-        for (PowerUp p:powerUpsP2) list.add(new Drawable(p.x+19, ()->p.draw(g2)));
-        for (SolarFlare f:flaresP2) list.add(new Drawable(f.x+50, ()->f.draw(g2)));
+        for (SpaceObject o : allObjects(asteroidsP2,cometsP2,starsP2,crystalsP2,powerUpsP2,flaresP2))
+            list.add(new Drawable(o.centerX(), ()->o.draw(g2)));
         list.sort((a,b) -> Double.compare(b.depth, a.depth));
         for (Drawable d:list) d.paint.run();
+    }
+
+    /** Merges several typed lists into one list of the common parent type. */
+    @SafeVarargs
+    static java.util.List<SpaceObject> allObjects(java.util.List<? extends SpaceObject>... lists){
+        java.util.List<SpaceObject> out = new java.util.ArrayList<>();
+        for (java.util.List<? extends SpaceObject> l : lists) out.addAll(l);
+        return out;
+    }
+    @SafeVarargs
+    static void removeOffscreen(java.util.List<? extends SpaceObject>... lists){
+        for (java.util.List<? extends SpaceObject> l : lists) l.removeIf(SpaceObject::isOffscreen);
     }
 
     static class Drawable {
@@ -1693,8 +1704,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         drawAstronaut(g2,0,0,true,p1Suit,p1Visor);
         g2.setTransform(old);
 
-        String[] items = {"PLAY","CUSTOMIZE PROFILE","HOW TO PLAY",
-                          "SOUND: "+(SoundFX.enabled?"ON":"OFF"),"EXIT"};
+        String[] items = {"PLAY","CUSTOMIZE PROFILE","MY ACCOUNT","HOW TO PLAY",
+                          "SOUND: "+(SoundFX.enabled?"ON":"OFF"),"LOG OUT","EXIT"};
+        if (account != null){
+            g2.setFont(new Font("Arial",Font.BOLD,15));
+            g2.setColor(new Color(180,255,180));
+            String who = "PILOT: "+account.getDisplayName()+"  ("+account.getRankTitle()+")";
+            g2.drawString(who, GW-24-g2.getFontMetrics().stringWidth(who), 28);
+        }
         for (int i=0;i<items.length;i++) drawBtn(g2,menuRect(i),items[i],i==menuIndex,true);
 
         g2.setFont(new Font("Arial",Font.BOLD,15));
@@ -1702,7 +1719,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         drawCentered(g2,"BEST SCORE: "+highScore+"     LEVELS UNLOCKED: "+unlockedLevel+" / "+MAX_LEVEL,GH-18);
     }
 
-    Rectangle menuRect(int i){ return new Rectangle(GW/2-170,250+i*62,340,50); }
+    Rectangle menuRect(int i){ return new Rectangle(GW/2-170,212+i*53,340,44); }
     Rectangle modeRect(int i){ return new Rectangle(GW/2-200,180+i*90,400,70); }
     Rectangle levelRect(int i){ return new Rectangle(30+i*135,200,120,240); }
     Rectangle backRect(){ return new Rectangle(GW/2-110,545,220,50); }
@@ -2103,6 +2120,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     // INPUT
     // ============================================================
     @Override public void keyPressed(KeyEvent e){
+        if (isFormState()){ handleFormKey(e); return; }
         int k = e.getKeyCode();
 
         if (k==KeyEvent.VK_W) p1Up=true;
@@ -2148,8 +2166,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 else if (k==KeyEvent.VK_ESCAPE){ save(); state=State.MENU; menuIndex=1; }
                 else if (k==KeyEvent.VK_N){ renameCurrentPlayer(); }
                 break;
+            case ACCOUNT:
+                if (k==KeyEvent.VK_UP||k==KeyEvent.VK_W){ menuIndex=(menuIndex+ACCT_BTNS.length-1)%ACCT_BTNS.length; SoundFX.play(SoundFX.click); }
+                else if (k==KeyEvent.VK_DOWN||k==KeyEvent.VK_S){ menuIndex=(menuIndex+1)%ACCT_BTNS.length; SoundFX.play(SoundFX.click); }
+                else if (confirm) activateAccountButton(menuIndex);
+                else if (k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=2; SoundFX.play(SoundFX.click); }
+                break;
             case HOWTO:
-                if (confirm||k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=2; SoundFX.play(SoundFX.click); }
+                if (confirm||k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=3; SoundFX.play(SoundFX.click); }
                 break;
             case LEVELS:
                 if (k==KeyEvent.VK_LEFT||k==KeyEvent.VK_A){ levelCursor=Math.max(1,levelCursor-1); SoundFX.play(SoundFX.click); }
@@ -2193,16 +2217,23 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             if (k==KeyEvent.VK_DOWN) p1Down=false;
         }
     }
-    @Override public void keyTyped(KeyEvent e){}
+    @Override public void keyTyped(KeyEvent e){
+        if (!isFormState() || fields.isEmpty()) return;
+        char c = e.getKeyChar();
+        if (c < 32 || c == 127 || e.isControlDown()) return;
+        typeChar(c);
+    }
 
     void activateMenu(int idx){
         SoundFX.play(SoundFX.click);
         switch (idx){
             case 0: menuIndex=0; state=State.MODE_SELECT; break;
             case 1: profileEditing=1; state=State.PROFILE; break;
-            case 2: state=State.HOWTO; break;
-            case 3: toggleSound(); break;
-            default: System.exit(0);
+            case 2: openAccount(); break;
+            case 3: state=State.HOWTO; break;
+            case 4: toggleSound(); break;
+            case 5: doLogout(); break;
+            default: syncAccount(); System.exit(0);
         }
     }
 
@@ -2240,6 +2271,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         Point p = e.getPoint();
         if (state==State.MENU){
             for (int i=0;i<MENU_ITEMS;i++) if (menuRect(i).contains(p)) menuIndex=i;
+        } else if (state==State.ACCOUNT){
+            for (int i=0;i<ACCT_BTNS.length;i++) if (acctBtnRect(i).contains(p)) menuIndex=i;
         } else if (state==State.MODE_SELECT){
             for (int i=0;i<3;i++) if (modeRect(i).contains(p)) menuIndex=i;
         } else if (state==State.SOLO_LEVELS || state==State.LEVELS){
@@ -2252,6 +2285,10 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         Point p = e.getPoint();
         switch (state){
             case INTRO: goMenu(); break;
+            case AUTH: case ACCOUNT_FORM: formMouse(p); break;
+            case ACCOUNT:
+                for (int i=0;i<ACCT_BTNS.length;i++) if (acctBtnRect(i).contains(p)){ menuIndex=i; activateAccountButton(i); break; }
+                break;
             case MENU:
                 for (int i=0;i<MENU_ITEMS;i++) if (menuRect(i).contains(p)){ menuIndex=i; activateMenu(i); break; }
                 break;
@@ -2297,7 +2334,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 }
                 break;
             case HOWTO:
-                if (howToBackRect().contains(p)){ state=State.MENU; menuIndex=2; SoundFX.play(SoundFX.click); }
+                if (howToBackRect().contains(p)){ state=State.MENU; menuIndex=3; SoundFX.play(SoundFX.click); }
                 break;
             case LEVELS:
                 if (backRect().contains(p)){ state=State.MENU; menuIndex=0; SoundFX.play(SoundFX.click); break; }
@@ -2322,13 +2359,390 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     @Override public void mouseExited(MouseEvent e){}
 
     // ============================================================
+    // ACCOUNT SYSTEM  (login / register / profile / edit / delete)
+    // ============================================================
+    /** One text box on a form. */
+    class InputField {
+        final String label; final boolean secret, strict; final int max;
+        final StringBuilder value = new StringBuilder();
+        InputField(String label, boolean secret, boolean strict, int max){
+            this.label=label; this.secret=secret; this.strict=strict; this.max=max;
+        }
+    }
+    enum FormKind { EDIT_NAME, CHANGE_PASS, DELETE }
+
+    final ArrayList<InputField> fields = new ArrayList<>();
+    int fieldFocus = 0;
+    boolean registerTab = false;
+    String formError = "", formInfo = "", acctInfo = "";
+    FormKind formKind = FormKind.EDIT_NAME;
+    static final String[] ACCT_BTNS = {"EDIT DISPLAY NAME","CHANGE PASSWORD","DELETE ACCOUNT","LOG OUT","BACK"};
+
+    boolean isFormState(){ return state==State.AUTH || state==State.ACCOUNT_FORM; }
+    String fv(int i){ return fields.get(i).value.toString(); }
+
+    // ---------- flow ----------
+    void goAuth(){
+        hideRevive();
+        state = State.AUTH; level = 1; menuIndex = 0;
+        p1Up=p1Down=p2Up=p2Down=false;
+        clearObjects(); createBg(); createPlanets();
+        buildAuthFields(); formError = "";
+        updateTopPanelVisibility();
+        SoundFX.playMusic("menu");
+        requestFocusInWindow();
+    }
+
+    void buildAuthFields(){
+        fields.clear(); fieldFocus = 0;
+        fields.add(new InputField("USERNAME", false, true, 16));
+        if (registerTab) fields.add(new InputField("DISPLAY NAME (optional)", false, false, 16));
+        fields.add(new InputField("PASSWORD", true, false, 24));
+        if (registerTab) fields.add(new InputField("CONFIRM PASSWORD", true, false, 24));
+    }
+
+    /** Copies the account's saved data into the running game. */
+    void applyAccount(){
+        p1Name = account.getDisplayName();
+        p1Suit = new Color(account.getSuitRGB(), true);
+        p1Visor = new Color(account.getVisorRGB(), true);
+        highScore = account.getHighScore();
+        unlockedLevel = account.getUnlockedLevel();
+        levelCursor = unlockedLevel;
+        starsCollected = 0; starsReported = 0;
+    }
+
+    void submitAuth(){
+        try {
+            if (registerTab) accounts.register(fv(0), fv(1), fv(2), fv(3));
+            else             accounts.login(fv(0), fv(1));
+            account = accounts.getCurrent();
+            applyAccount();
+            formInfo = ""; formError = "";
+            SoundFX.play(SoundFX.powerup);
+            goMenu();
+        } catch (AccountException ex){
+            formError = ex.getMessage(); formInfo = "";
+            SoundFX.play(SoundFX.wrong);
+        }
+    }
+
+    void playAsGuest(){
+        accounts.loginGuest();
+        account = accounts.getCurrent();
+        applyAccount();
+        formInfo = "";
+        SoundFX.play(SoundFX.click);
+        goMenu();
+    }
+
+    void doLogout(){
+        syncAccount();
+        accounts.logout();
+        account = null;
+        formInfo = "You have been logged out.";
+        registerTab = false;
+        SoundFX.play(SoundFX.click);
+        goAuth();
+    }
+
+    void openAccount(){
+        state = State.ACCOUNT;
+        acctInfo = "";
+        menuIndex = account.canSaveProgress() ? 0 : 3;
+    }
+
+    boolean acctBtnEnabled(int i){ return i >= 3 || account.canSaveProgress(); }
+
+    void activateAccountButton(int i){
+        if (!acctBtnEnabled(i)){ SoundFX.play(SoundFX.wrong); return; }
+        SoundFX.play(SoundFX.click);
+        switch (i){
+            case 0: openForm(FormKind.EDIT_NAME); break;
+            case 1: openForm(FormKind.CHANGE_PASS); break;
+            case 2: openForm(FormKind.DELETE); break;
+            case 3: doLogout(); break;
+            default: state = State.MENU; menuIndex = 2; break;
+        }
+    }
+
+    void openForm(FormKind k){
+        formKind = k; fields.clear(); fieldFocus = 0; formError = "";
+        switch (k){
+            case EDIT_NAME: {
+                InputField f = new InputField("NEW DISPLAY NAME", false, false, 16);
+                f.value.append(account.getDisplayName());
+                fields.add(f); break;
+            }
+            case CHANGE_PASS:
+                fields.add(new InputField("CURRENT PASSWORD", true, false, 24));
+                fields.add(new InputField("NEW PASSWORD", true, false, 24));
+                fields.add(new InputField("CONFIRM NEW PASSWORD", true, false, 24));
+                break;
+            default:
+                fields.add(new InputField("TYPE YOUR PASSWORD TO CONFIRM", true, false, 24));
+        }
+        state = State.ACCOUNT_FORM;
+    }
+
+    void submitForm(){
+        try {
+            switch (formKind){
+                case EDIT_NAME:
+                    accounts.updateDisplayName(fv(0));
+                    p1Name = account.getDisplayName();
+                    acctInfo = "Display name updated."; break;
+                case CHANGE_PASS:
+                    accounts.changePassword(fv(0), fv(1), fv(2));
+                    acctInfo = "Password changed."; break;
+                default:
+                    accounts.deleteCurrent(fv(0));
+                    account = null;
+                    p1Name = "PLAYER 1"; p1Suit = SUIT_COLORS[0]; p1Visor = VISOR_COLORS[0];
+                    highScore = 0; unlockedLevel = 1;
+                    formInfo = "Your account was deleted."; registerTab = false;
+                    SoundFX.play(SoundFX.gameOver);
+                    goAuth();
+                    return;
+            }
+            SoundFX.play(SoundFX.powerup);
+            state = State.ACCOUNT; menuIndex = 0;
+        } catch (AccountException ex){
+            formError = ex.getMessage();
+            SoundFX.play(SoundFX.wrong);
+        }
+    }
+
+    void submitCurrentForm(){ if (state==State.AUTH) submitAuth(); else submitForm(); }
+
+    // ---------- text input ----------
+    void moveFocus(int d){
+        if (fields.isEmpty()) return;
+        fieldFocus = (fieldFocus + d + fields.size()) % fields.size();
+        SoundFX.play(SoundFX.click);
+    }
+
+    void typeChar(char c){
+        InputField f = fields.get(fieldFocus);
+        if (f.value.length() >= f.max) return;
+        if (f.strict && !((c < 128 && Character.isLetterOrDigit(c)) || c == '_')) return;
+        f.value.append(c);
+        formError = "";
+    }
+
+    void handleFormKey(KeyEvent e){
+        int k = e.getKeyCode();
+        if (fields.isEmpty()) return;
+        if (k==KeyEvent.VK_TAB) moveFocus(e.isShiftDown() ? -1 : 1);
+        else if (k==KeyEvent.VK_DOWN) moveFocus(1);
+        else if (k==KeyEvent.VK_UP) moveFocus(-1);
+        else if (k==KeyEvent.VK_ENTER){
+            if (fieldFocus < fields.size()-1) moveFocus(1); else submitCurrentForm();
+        }
+        else if (k==KeyEvent.VK_BACK_SPACE){
+            StringBuilder v = fields.get(fieldFocus).value;
+            if (v.length() > 0) v.setLength(v.length()-1);
+            formError = "";
+        }
+        else if (k==KeyEvent.VK_ESCAPE && state==State.ACCOUNT_FORM){
+            state = State.ACCOUNT; SoundFX.play(SoundFX.click);
+        }
+        else if (k==KeyEvent.VK_V && e.isControlDown()){
+            try {
+                String t = (String) Toolkit.getDefaultToolkit().getSystemClipboard()
+                        .getData(java.awt.datatransfer.DataFlavor.stringFlavor);
+                for (char c : t.replaceAll("[\\r\\n\\t]", "").toCharArray()) typeChar(c);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    void formMouse(Point p){
+        for (int i=0;i<fields.size();i++) if (fieldRect(i).contains(p)){ fieldFocus=i; SoundFX.play(SoundFX.click); return; }
+        if (state==State.AUTH){
+            for (int i=0;i<2;i++) if (authTabRect(i).contains(p)){
+                registerTab = (i==1); buildAuthFields(); formError = ""; SoundFX.play(SoundFX.click); return;
+            }
+            if (authSubmitRect().contains(p)) submitAuth();
+            else if (authGuestRect().contains(p)) playAsGuest();
+        } else {
+            if (formOkRect().contains(p)) submitForm();
+            else if (formCancelRect().contains(p)){ state = State.ACCOUNT; SoundFX.play(SoundFX.click); }
+        }
+    }
+
+    // ---------- layout ----------
+    int fieldTop(){ return state==State.AUTH ? 180 : 230; }
+    Rectangle fieldRect(int i){ return new Rectangle(GW/2-210, fieldTop()+i*68, 420, 42); }
+    Rectangle authTabRect(int i){ return new Rectangle(GW/2-210+i*215, 100, 205, 42); }
+    Rectangle authSubmitRect(){ return new Rectangle(GW/2-210, fieldTop()+fields.size()*68-2, 420, 44); }
+    Rectangle authGuestRect(){ return new Rectangle(GW/2-210, fieldTop()+fields.size()*68+50, 420, 44); }
+    Rectangle formOkRect(){ return new Rectangle(GW/2-210, fieldTop()+fields.size()*68+4, 200, 46); }
+    Rectangle formCancelRect(){ return new Rectangle(GW/2+10, fieldTop()+fields.size()*68+4, 200, 46); }
+    Rectangle acctBtnRect(int i){ return new Rectangle(640, 150+i*68, 360, 54); }
+
+    // ---------- drawing ----------
+    void drawField(Graphics2D g2, Rectangle r, InputField f, boolean focus){
+        g2.setFont(new Font("Arial",Font.BOLD,13));
+        g2.setColor(new Color(150,210,255));
+        g2.drawString(f.label, r.x+4, r.y-7);
+        g2.setColor(new Color(10,14,45,230));
+        g2.fillRoundRect(r.x,r.y,r.width,r.height,16,16);
+        g2.setStroke(new BasicStroke(focus?3f:1.5f));
+        g2.setColor(focus ? Color.CYAN : new Color(90,110,180));
+        g2.drawRoundRect(r.x,r.y,r.width,r.height,16,16);
+        g2.setStroke(new BasicStroke(1));
+        String t = f.secret ? "*".repeat(f.value.length()) : f.value.toString();
+        g2.setFont(new Font("Arial",Font.PLAIN,20));
+        g2.setColor(Color.WHITE);
+        FontMetrics fm = g2.getFontMetrics();
+        while (fm.stringWidth(t) > r.width-30 && t.length() > 1) t = t.substring(1);
+        int tx = r.x+12, ty = r.y+(r.height+fm.getAscent())/2-3;
+        g2.drawString(t, tx, ty);
+        if (focus && (frameCount/30)%2==0) g2.fillRect(tx+fm.stringWidth(t)+2, r.y+9, 2, r.height-18);
+    }
+
+    void drawMessages(Graphics2D g2, int y){
+        g2.setFont(new Font("Arial",Font.BOLD,15));
+        if (!formError.isEmpty()){ g2.setColor(new Color(255,110,110)); drawCentered(g2, formError, y); }
+        else if (!formInfo.isEmpty()){ g2.setColor(new Color(130,255,160)); drawCentered(g2, formInfo, y); }
+    }
+
+    void drawAuth(Graphics2D g2){
+        g2.setColor(new Color(0,0,20,185));
+        g2.fillRect(0,0,GW,GH);
+        g2.setFont(new Font("Arial",Font.BOLD,54));
+        String title = "ASTRANUM";
+        int w = g2.getFontMetrics().stringWidth(title);
+        g2.setPaint(new GradientPaint(0,30,Color.WHITE,0,75,new Color(0,200,255)));
+        g2.drawString(title,(GW-w)/2,74);
+
+        for (int i=0;i<2;i++){
+            Rectangle r = authTabRect(i);
+            boolean sel = (i==1)==registerTab;
+            g2.setPaint(new GradientPaint(r.x,r.y,sel?new Color(0,160,215):new Color(28,34,80),
+                r.x,r.y+r.height,sel?new Color(0,80,150):new Color(14,14,45)));
+            g2.fillRoundRect(r.x,r.y,r.width,r.height,20,20);
+            g2.setColor(sel?Color.CYAN:new Color(90,110,180));
+            g2.setStroke(new BasicStroke(sel?3f:1.5f));
+            g2.drawRoundRect(r.x,r.y,r.width,r.height,20,20);
+            g2.setStroke(new BasicStroke(1));
+            g2.setFont(new Font("Arial",Font.BOLD,17));
+            g2.setColor(Color.WHITE);
+            String t = i==0 ? "LOG IN" : "REGISTER";
+            g2.drawString(t, r.x+(r.width-g2.getFontMetrics().stringWidth(t))/2, r.y+27);
+        }
+        for (int i=0;i<fields.size();i++) drawField(g2, fieldRect(i), fields.get(i), i==fieldFocus);
+
+        drawBtn(g2, authSubmitRect(), registerTab ? "CREATE ACCOUNT" : "LOG IN", true, true);
+        drawBtn(g2, authGuestRect(), "PLAY AS GUEST", false, true);
+        drawMessages(g2, 585);
+        g2.setFont(new Font("Arial",Font.PLAIN,13));
+        g2.setColor(Color.LIGHT_GRAY);
+        drawCentered(g2, "TAB / click to switch fields  -  ENTER to continue  -  Guests are not saved", 612);
+        g2.setColor(new Color(150,170,220));
+        drawCentered(g2, "Registered pilots on this computer: " + accounts.count(), 632);
+    }
+
+    void drawAccount(Graphics2D g2){
+        g2.setColor(new Color(0,0,20,200));
+        g2.fillRect(0,0,GW,GH);
+        g2.setColor(Color.CYAN);
+        g2.setFont(new Font("Arial",Font.BOLD,38));
+        drawCentered(g2,"MY ACCOUNT",60);
+
+        g2.setColor(new Color(255,255,255,18));
+        g2.fillRoundRect(60,95,540,470,24,24);
+        g2.setColor(new Color(0,200,255));
+        g2.setStroke(new BasicStroke(2));
+        g2.drawRoundRect(60,95,540,470,24,24);
+        g2.setStroke(new BasicStroke(1));
+
+        AffineTransform old = g2.getTransform();
+        g2.translate(95, 140);
+        g2.scale(2.0, 2.0);
+        drawAstronaut(g2, 0, 0, true, new Color(account.getSuitRGB(), true), new Color(account.getVisorRGB(), true));
+        g2.setTransform(old);
+
+        g2.setColor(Color.WHITE);
+        g2.setFont(new Font("Arial",Font.BOLD,28));
+        g2.drawString(account.getDisplayName(), 280, 170);
+        g2.setColor(new Color(255,215,0));
+        g2.setFont(new Font("Arial",Font.BOLD,17));
+        g2.drawString(account.getRankTitle().toUpperCase(), 280, 198);
+
+        String[][] rows = {
+            {"USERNAME", account.canSaveProgress() ? account.getUsername() : "-"},
+            {"ACCOUNT TYPE", account.getRole()},
+            {"MEMBER SINCE", account.canSaveProgress() ? account.getCreatedText() : "-"},
+            {"LAST LOGIN", account.canSaveProgress() ? account.getLastLoginText() : "-"},
+            {"BEST SCORE", "" + Math.max(highScore, account.getHighScore())},
+            {"LEVELS UNLOCKED", Math.max(unlockedLevel, account.getUnlockedLevel()) + " / " + MAX_LEVEL},
+            {"GAMES PLAYED", "" + account.getGamesPlayed()},
+            {"STARS COLLECTED", "" + (account.getTotalStars() + Math.max(0, starsCollected - starsReported))}
+        };
+        for (int i=0;i<rows.length;i++){
+            int y = 260 + i*32;
+            g2.setFont(new Font("Arial",Font.BOLD,13));
+            g2.setColor(new Color(150,210,255));
+            g2.drawString(rows[i][0], 95, y);
+            g2.setFont(new Font("Arial",Font.PLAIN,16));
+            g2.setColor(Color.WHITE);
+            g2.drawString(rows[i][1], 280, y);
+        }
+
+        for (int i=0;i<ACCT_BTNS.length;i++){
+            String label = ACCT_BTNS[i];
+            if (i==3 && !account.canSaveProgress()) label = "EXIT GUEST SESSION";
+            Rectangle r = acctBtnRect(i);
+            drawBtn(g2, r, label, i==menuIndex && acctBtnEnabled(i), acctBtnEnabled(i));
+        }
+        g2.setFont(new Font("Arial",Font.PLAIN,14));
+        if (!account.canSaveProgress()){
+            g2.setColor(new Color(255,200,120));
+            g2.drawString("Guest progress is not saved.", 640, 520);
+            g2.drawString("Log out and register to keep your scores.", 640, 540);
+        } else if (!acctInfo.isEmpty()){
+            g2.setColor(new Color(130,255,160));
+            g2.setFont(new Font("Arial",Font.BOLD,15));
+            g2.drawString(acctInfo, 640, 530);
+        }
+    }
+
+    void drawAccountForm(Graphics2D g2){
+        g2.setColor(new Color(0,0,20,215));
+        g2.fillRect(0,0,GW,GH);
+        boolean del = formKind==FormKind.DELETE;
+        g2.setColor(del ? new Color(255,100,100) : Color.CYAN);
+        g2.setFont(new Font("Arial",Font.BOLD,38));
+        String[] titles = {"EDIT DISPLAY NAME","CHANGE PASSWORD","DELETE ACCOUNT"};
+        drawCentered(g2, titles[formKind.ordinal()], 110);
+        g2.setFont(new Font("Arial",Font.PLAIN,15));
+        g2.setColor(Color.LIGHT_GRAY);
+        String[] subs = {"This is the name shown in your HUD and account page.",
+                         "Enter your current password, then a new one.",
+                         "This permanently removes your account and all its progress."};
+        drawCentered(g2, subs[formKind.ordinal()], 150);
+        for (int i=0;i<fields.size();i++) drawField(g2, fieldRect(i), fields.get(i), i==fieldFocus);
+        drawBtn(g2, formOkRect(), del ? "DELETE" : "SAVE", true, true);
+        drawBtn(g2, formCancelRect(), "CANCEL", false, true);
+        drawMessages(g2, 590);
+        g2.setFont(new Font("Arial",Font.PLAIN,13));
+        g2.setColor(Color.LIGHT_GRAY);
+        drawCentered(g2, "ENTER to confirm  -  ESC to cancel", 620);
+    }
+
+
+    // ============================================================
     // OBJECT CLASSES
     // ============================================================
-    class Asteroid {
-        int x,y,size;
-        Asteroid(int x,int y,int s){ this.x=x; this.y=y; this.size=s; }
-        Rectangle bounds(){ return new Rectangle(x+4,y+4,size-8,size-8); }
-        void draw(Graphics2D g){
+    class Asteroid extends SpaceObject {
+        int size;
+        Asteroid(int x,int y,int s){ super(x,y); this.size=s; }
+        @Override boolean isHazard(){ return true; }
+        @Override int centerX(){ return x+size/2; }
+        @Override int offscreenX(){ return -100; }
+        @Override Rectangle bounds(){ return new Rectangle(x+4,y+4,size-8,size-8); }
+        @Override void draw(Graphics2D g){
             g.setPaint(new RadialGradientPaint(
                 x+size*0.35f, y+size*0.35f, size*0.75f,
                 new float[]{0f,0.6f,1f},
@@ -2342,11 +2756,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    class Comet {
-        int x,y;
-        Comet(int x,int y){ this.x=x; this.y=y; }
-        Rectangle bounds(){ return new Rectangle(x,y,25,25); }
-        void draw(Graphics2D g){
+    class Comet extends SpaceObject {
+        Comet(int x,int y){ super(x,y); }
+        @Override boolean isHazard(){ return true; }
+        @Override int centerX(){ return x+12; }
+        @Override int offscreenX(){ return -150; }
+        @Override int speedBonus(){ return 3; }
+        @Override Rectangle bounds(){ return new Rectangle(x,y,25,25); }
+        @Override void draw(Graphics2D g){
             g.setColor(new Color(255,220,120,80));
             g.fillOval(x-55,y+9,45,8);
             g.setColor(new Color(255,180,70,120));
@@ -2358,11 +2775,13 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    class Star {
-        int x,y;
-        Star(int x,int y){ this.x=x; this.y=y; }
-        Rectangle bounds(){ return new Rectangle(x,y,24,24); }
-        void draw(Graphics2D g){
+    class Star extends SpaceObject {
+        Star(int x,int y){ super(x,y); }
+        @Override boolean isHazard(){ return false; }
+        @Override int centerX(){ return x+12; }
+        @Override int offscreenX(){ return -50; }
+        @Override Rectangle bounds(){ return new Rectangle(x,y,24,24); }
+        @Override void draw(Graphics2D g){
             g.setColor(new Color(255,255,0,50));
             g.fillOval(x-6,y-6,36,36);
             g.setColor(Color.YELLOW);
@@ -2372,11 +2791,13 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    class Crystal {
-        int x,y;
-        Crystal(int x,int y){ this.x=x; this.y=y; }
-        Rectangle bounds(){ return new Rectangle(x,y,22,32); }
-        void draw(Graphics2D g){
+    class Crystal extends SpaceObject {
+        Crystal(int x,int y){ super(x,y); }
+        @Override boolean isHazard(){ return false; }
+        @Override int centerX(){ return x+11; }
+        @Override int offscreenX(){ return -50; }
+        @Override Rectangle bounds(){ return new Rectangle(x,y,22,32); }
+        @Override void draw(Graphics2D g){
             g.setColor(new Color(80,230,255,60));
             g.fillOval(x-8,y-6,38,44);
             g.setPaint(new GradientPaint(x,y,new Color(200,255,255),x+22,y+32,new Color(30,150,220)));
@@ -2388,11 +2809,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    class PowerUp {
-        int x,y; String type;
-        PowerUp(int x,int y,String t){ this.x=x; this.y=y; this.type=t; }
-        Rectangle bounds(){ return new Rectangle(x,y,38,38); }
-        void draw(Graphics2D g){
+    class PowerUp extends SpaceObject {
+        String type;
+        PowerUp(int x,int y,String t){ super(x,y); this.type=t; }
+        @Override boolean isHazard(){ return false; }
+        @Override int centerX(){ return x+19; }
+        @Override int offscreenX(){ return -80; }
+        @Override Rectangle bounds(){ return new Rectangle(x,y,38,38); }
+        @Override void draw(Graphics2D g){
             Color c = powerColor(type);
             g.setColor(new Color(c.getRed(),c.getGreen(),c.getBlue(),70));
             g.fillOval(x-7,y-7,52,52);
@@ -2418,11 +2842,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    class SolarFlare {
-        int x,y;
-        SolarFlare(int x,int y){ this.x=x; this.y=y; }
-        Rectangle bounds(){ return new Rectangle(x+12,y+18,76,134); }
-        void draw(Graphics2D g){
+    class SolarFlare extends SpaceObject {
+        SolarFlare(int x,int y){ super(x,y); }
+        @Override boolean isHazard(){ return true; }
+        @Override int centerX(){ return x+50; }
+        @Override int offscreenX(){ return -200; }
+        @Override int speedBonus(){ return 1; }
+        @Override Rectangle bounds(){ return new Rectangle(x+12,y+18,76,134); }
+        @Override void draw(Graphics2D g){
             g.setColor(new Color(255,120,20,130));
             g.fillOval(x,y,100,170);
             g.setColor(new Color(255,230,80,120));
