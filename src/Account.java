@@ -1,0 +1,86 @@
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+
+/**
+ * Base class for every kind of account in ASTRANUM.
+ *
+ * Demonstrates ENCAPSULATION (private fields + validated getters/setters),
+ * INHERITANCE (PlayerAccount and GuestAccount extend it) and
+ * POLYMORPHISM (abstract methods implemented differently per subclass).
+ */
+public abstract class Account {
+    public static final int MAX_LEVEL = 8;
+    private static final DateTimeFormatter FMT =
+            DateTimeFormatter.ofPattern("MMM d, yyyy  HH:mm").withZone(ZoneId.systemDefault());
+
+    // default look = white suit + blue visor (same as the game's first swatches)
+    public static final int DEFAULT_SUIT  = 0xFFF5F5FA;
+    public static final int DEFAULT_VISOR = 0xFF3C8CE6;
+
+    private final String username;
+    private String displayName;
+    private int suitRGB = DEFAULT_SUIT;
+    private int visorRGB = DEFAULT_VISOR;
+    private int highScore;
+    private int unlockedLevel = 1;
+    private int gamesPlayed;
+    private int totalStars;
+    private long createdAt;
+    private long lastLogin;
+
+    protected Account(String username, String displayName) {
+        this.username = username;
+        this.displayName = displayName;
+        this.createdAt = System.currentTimeMillis();
+        this.lastLogin = this.createdAt;
+    }
+
+    // ---------- polymorphic behaviour ----------
+    /** Short role label shown on the account screen. */
+    public abstract String getRole();
+    /** Whether this account's progress is written to disk. */
+    public abstract boolean canSaveProgress();
+    /** Rank title earned from progress. */
+    public abstract String getRankTitle();
+
+    // ---------- getters ----------
+    public String getUsername()    { return username; }
+    public String getDisplayName() { return displayName; }
+    public int getSuitRGB()        { return suitRGB; }
+    public int getVisorRGB()       { return visorRGB; }
+    public int getHighScore()      { return highScore; }
+    public int getUnlockedLevel()  { return unlockedLevel; }
+    public int getGamesPlayed()    { return gamesPlayed; }
+    public int getTotalStars()     { return totalStars; }
+    public long getCreatedAt()     { return createdAt; }
+    public long getLastLogin()     { return lastLogin; }
+    public String getCreatedText() { return FMT.format(Instant.ofEpochMilli(createdAt)); }
+    public String getLastLoginText(){ return FMT.format(Instant.ofEpochMilli(lastLogin)); }
+
+    // ---------- validated setters ----------
+    public void setDisplayName(String n) {
+        if (n == null) return;
+        n = n.trim();
+        if (!n.isEmpty()) this.displayName = n.length() > 16 ? n.substring(0, 16) : n;
+    }
+    public void setSuitRGB(int rgb)  { this.suitRGB = rgb; }
+    public void setVisorRGB(int rgb) { this.visorRGB = rgb; }
+    /** Only ever raises the best score. */
+    public void submitScore(int s)   { if (s > highScore) highScore = s; }
+    /** Only ever raises the unlocked level, clamped to 1..MAX_LEVEL. */
+    public void unlockLevel(int lvl) { unlockedLevel = Math.max(unlockedLevel, Math.max(1, Math.min(MAX_LEVEL, lvl))); }
+    public void recordGame()         { gamesPlayed++; }
+    public void addStars(int n)      { if (n > 0) totalStars += n; }
+    public void touchLogin()         { lastLogin = System.currentTimeMillis(); }
+
+    /** Used by AccountManager when reading a stored record. */
+    void restoreStats(int suit, int visor, int high, int unlocked, int games, int stars, long created, long login) {
+        this.suitRGB = suit; this.visorRGB = visor; this.highScore = Math.max(0, high);
+        this.unlockedLevel = Math.max(1, Math.min(MAX_LEVEL, unlocked));
+        this.gamesPlayed = Math.max(0, games); this.totalStars = Math.max(0, stars);
+        this.createdAt = created; this.lastLogin = login;
+    }
+
+    @Override public String toString() { return getRole() + "[" + username + "]"; }
+}
