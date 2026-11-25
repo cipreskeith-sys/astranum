@@ -518,9 +518,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         if (player1Won) awardCoins(COINS_PER_LEVEL * level);
         if (score > highScore) highScore = score;
         if (level < MAX_LEVEL && unlockedLevel < level+1) unlockedLevel = level+1;
-        if (mode != Mode.VERSUS) {
-            storyProgress.award(StoryPlanet.values()[level-1]);
-        }
+        // Every mode records the planet's fragment on the signed-in account. Versus rivals who are not
+        // the account holder have no account, so only the account holder's progress is recorded.
+        storyProgress.award(StoryPlanet.values()[level-1]);
         save();
         clearObjects(); SoundFX.stopMusic(); SoundFX.play(SoundFX.levelUp);
         state = (level >= MAX_LEVEL) ? State.VICTORY : State.LEVEL_COMPLETE;
@@ -3112,6 +3112,27 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         if (registerTab) fields.add(new InputField("CONFIRM PASSWORD", true, false, 24));
     }
 
+    /** Connects the Story Collection to the signed-in account. Guests keep fragments in memory only. */
+    void bindStory(){
+        if (account == null){ storyProgress.unbind(); return; }
+        final Account owner = account;
+        storyProgress.bind(new StoryProgress.FragmentStore(){
+            @Override public boolean has(int index){ return owner.hasStoryFragment(index); }
+            @Override public boolean add(int index){ return owner.addStoryFragment(index); }
+            @Override public void persist(){ accounts.save(); }
+        });
+    }
+
+    /** One-time: the first registered pilot to sign in receives the old single-file story progress. */
+    void migrateLegacyStory(){
+        if (!(account instanceof PlayerAccount) || accounts.isLegacyStoryClaimed()) return;
+        java.nio.file.Path legacy = StoryProgress.legacyFile();
+        if (!java.nio.file.Files.exists(legacy)) return;
+        if (accounts.claimLegacyStory(StoryProgress.readLegacyMask(legacy))) {
+            StoryProgress.retireLegacy(legacy);
+        }
+    }
+
     /** Copies the account's saved data into the running game. */
     void applyAccount(){
         p1Name = account.getDisplayName();
@@ -3121,6 +3142,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         unlockedLevel = account.getUnlockedLevel();
         levelCursor = unlockedLevel;
         starsCollected = crystalsCollected = starsReported = 0;
+        bindStory();
     }
 
     void authFail(String msg, int focus){
@@ -3140,6 +3162,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             else             accounts.login(fv(0), fv(1));
             account = accounts.getCurrent();
             applyAccount();
+            migrateLegacyStory();
             formInfo = ""; formError = "";
             SoundFX.play(SoundFX.powerup);
             goMenu();
@@ -3162,6 +3185,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         syncAccount();
         accounts.logout();
         account = null;
+        bindStory();
         formInfo = "You have been logged out.";
         registerTab = false;
         SoundFX.play(SoundFX.click);
@@ -3220,6 +3244,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 default:
                     accounts.deleteCurrent(fv(0));
                     account = null;
+                    bindStory();
                     p1Name = "PLAYER 1"; p1Suit = SUIT_COLORS[0]; p1Visor = VISOR_COLORS[0];
                     highScore = 0; unlockedLevel = 1;
                     formInfo = "Your account was deleted."; registerTab = false;

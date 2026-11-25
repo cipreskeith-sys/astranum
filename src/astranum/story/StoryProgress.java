@@ -4,72 +4,100 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.function.Consumer;
 
+/**
+ * Story Collection state for the signed-in pilot. It keeps no progress of its own: every
+ * fragment is read from and written to the bound FragmentStore (the active account).
+ * With nothing bound, the collection is empty and nothing can be awarded.
+ */
 public class StoryProgress {
-    private static final Path SAVE_FILE = Paths.get(System.getProperty("user.home"), ".astranum_story");
-    private final EnumSet<StoryPlanet> collected = EnumSet.noneOf(StoryPlanet.class);
-    private final List<Consumer<StoryPlanet>> listeners = new ArrayList<>();
 
-    public StoryProgress() {
-        load();
+    /** Where the active account keeps its fragments. Implemented by the game, which owns the accounts. */
+    public interface FragmentStore {
+        boolean has(int index);
+        /** Returns true only if the fragment was not already recovered. */
+        boolean add(int index);
+        /** Writes the account to disk (a no-op for guests). */
+        void persist();
     }
+
+    private final List<Consumer<StoryPlanet>> listeners = new ArrayList<>();
+    private FragmentStore store;
 
     public void addListener(Consumer<StoryPlanet> listener) {
         listeners.add(listener);
     }
 
+    public void bind(FragmentStore newStore) { this.store = newStore; }
+
+    public void unbind() { this.store = null; }
+
     public boolean isCollected(StoryPlanet planet) {
-        return collected.contains(planet);
+        return store != null && store.has(planet.ordinal());
     }
 
     public boolean isUnlocked(StoryPlanet planet) {
         return planet.ordinal() == 0
-                || collected.contains(StoryPlanet.values()[planet.ordinal() - 1]);
+                || isCollected(StoryPlanet.values()[planet.ordinal() - 1]);
     }
 
     public int count() {
-        return collected.size();
+        int n = 0;
+        for (StoryPlanet planet : StoryPlanet.values()) {
+            if (isCollected(planet)) n++;
+        }
+        return n;
     }
 
     public boolean isComplete() {
-        return collected.size() == StoryPlanet.values().length;
+        return count() == StoryPlanet.values().length;
     }
 
     public boolean award(StoryPlanet planet) {
-        if (!collected.add(planet)) {
+        if (store == null || !store.add(planet.ordinal())) {
             return false;
         }
-        save();
+        store.persist();
         for (Consumer<StoryPlanet> listener : listeners) {
             listener.accept(planet);
         }
         return true;
     }
 
-    private void load() {
-        if (!Files.exists(SAVE_FILE)) return;
-        try {
-            for (String line : Files.readAllLines(SAVE_FILE)) {
-                try {
-                    collected.add(StoryPlanet.valueOf(line.trim()));
-                } catch (IllegalArgumentException ignored) {}
-            }
-        } catch (IOException e) {
-            System.err.println("Could not load story progress: " + e.getMessage());
-        }
+    /** The old single-file save written before story progress moved into accounts. */
+    public static Path legacyFile() {
+        return Paths.get(System.getProperty("user.home"), ".astranum_story");
     }
 
-    private void save() {
-        List<String> names = new ArrayList<>();
-        for (StoryPlanet planet : collected) names.add(planet.name());
+    /** Reads the old save and returns a bit mask (bit i = planet i). Missing or bad lines are ignored. */
+    public static int readLegacyMask(Path file) {
+        int mask = 0;
+        if (!Files.exists(file)) return 0;
         try {
-            Files.write(SAVE_FILE, names);
+            for (String line : Files.readAllLines(file)) {
+                try {
+                    mask |= 1 << StoryPlanet.valueOf(line.trim()).ordinal();
+                } catch (IllegalArgumentException ignored) {
+                    // not a planet name
+                }
+            }
         } catch (IOException e) {
-            System.err.println("Could not save story progress: " + e.getMessage());
+            System.err.println("Could not read old story progress: " + e.getMessage());
+        }
+        return mask;
+    }
+
+    /** Keeps the old save as a .migrated copy so it is never read again. */
+    public static void retireLegacy(Path file) {
+        try {
+            Files.move(file, file.resolveSibling(file.getFileName() + ".migrated"),
+                    StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            System.err.println("Could not retire old story progress: " + e.getMessage());
         }
     }
 }
