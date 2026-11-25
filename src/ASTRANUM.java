@@ -27,7 +27,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         "Rings of ice. Slippery path!",
         "Sideways planet. Weird gravity!",
         "The final frontier. Good luck!"};
-    static final int[] GOALS = {15,20,25,30,40,50,60,75};
+    // Level 1 (Mercury) is the entry planet, so it is tuned gentler. Levels 2-8 are unchanged.
+    static final int[] GOALS = {10,20,25,30,40,50,60,75};
     static final Color[] SKY_TOP = {
         new Color(60,40,30), new Color(80,60,20), new Color(5,10,40), new Color(60,15,10),
         new Color(70,50,30), new Color(50,45,30), new Color(20,50,70), new Color(5,10,50)};
@@ -736,7 +737,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void spawnObjects(){
         spawnC++; starC++; puC++;
-        int aDelay = Math.max(20, 68-level*7);
+        int aDelay = level==1 ? 95 : Math.max(20, 68-level*7);
 
         int p1YMin = 70;
         int p1YMax = (mode==Mode.VERSUS) ? (GH/2 - 60) : (GH - 100);
@@ -884,6 +885,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         for (EnemyShot shot:enemyShots) shot.update();
         enemyShots.removeIf(EnemyShot::off);
         for (int i=bullets.size()-1;i>=0;i--){
+            // A boss defeat clears the whole shot list mid-loop, so skip any index that no longer exists.
+            if (i>=bullets.size()) continue;
             Bullet bullet=bullets.get(i);
             bullet.update();
             Rectangle bounds=bullet.bounds();
@@ -3652,7 +3655,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
         Boss(boolean planet,int bossLevel){
             this.planet=planet; this.bossLevel=bossLevel; size=planet?210:112;
-            maxHp=hp=planet?90+bossLevel*10:20+bossLevel*3;
+            maxHp=hp=planet?(bossLevel==1?25:90+bossLevel*10):20+bossLevel*3;
             name=planet?PLANET_BOSSES[bossLevel-1]:CHECKPOINT_BOSSES[bossLevel-1];
             color=BOSS_COLORS[bossLevel-1];
             targetX=planet?GW-size-40:GW-size-90;
@@ -3767,7 +3770,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                     double speed=3.4+bossLevel*0.22;
                     if(++volley%3==0) aim(3,0.30,speed,11); else aim(1,0,speed,12);
                 } else {
-                    attack=Math.max(34,80-bossLevel*2-(currentPhase-1)*16);
+                    attack=Math.max(34,80-bossLevel*2-(currentPhase-1)*16)+(bossLevel==1?30:0);
                     aim(currentPhase==3?5:3,0.20,4.0+bossLevel*0.2+currentPhase*0.3,13);
                 }
             }
