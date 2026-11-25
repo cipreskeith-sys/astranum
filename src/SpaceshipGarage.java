@@ -107,6 +107,9 @@ public class SpaceshipGarage extends JPanel {
     public static final int MAX_UPGRADE_LEVEL = 5;
     public static final int POINTS_PER_LEVEL = 15;
     public static final int STAT_BAR_MAX = 400;
+    /** A repair kit restores one lost heart when a planet starts. */
+    public static final int REPAIR_KIT_PRICE = 1500;
+    public static final int MAX_REPAIR_KITS = 3;
 
     /** Cost to go from `level` to `level + 1`. */
     public static int upgradeCost(Stat s, int level) { return s.baseCost * (level + 1); }
@@ -176,6 +179,9 @@ public class SpaceshipGarage extends JPanel {
         private final Set<String> owned = new HashSet<>();
         private final Map<String, Integer> levels = new HashMap<>();
         private String equipped = "astro_falcon";
+        private int repairKits;
+
+        public int getRepairKits() { return repairKits; }
 
         private GarageData(String user, boolean persistent) { this.user = user; this.persistent = persistent; }
 
@@ -201,6 +207,9 @@ public class SpaceshipGarage extends JPanel {
             for (String s : own.split(",")) if (shipById(s.trim()) != null) d.owned.add(s.trim());
             String eq = p.getProperty("equipped");
             if (eq != null && shipById(eq) != null) d.equipped = eq;
+            try {
+                d.repairKits = Math.max(0, Math.min(MAX_REPAIR_KITS, Integer.parseInt(p.getProperty("repairKits", "0"))));
+            } catch (NumberFormatException ignored) { d.repairKits = 0; }
             for (ShipDef s : CATALOG) for (Stat st : Stat.values()) {
                 try {
                     int lv = Integer.parseInt(p.getProperty("lvl." + s.id + "." + st.name(), "0"));
@@ -232,6 +241,7 @@ public class SpaceshipGarage extends JPanel {
             Properties p = new Properties();
             p.setProperty("owned", String.join(",", owned));
             p.setProperty("equipped", equipped);
+            p.setProperty("repairKits", String.valueOf(repairKits));
             for (Map.Entry<String, Integer> e : levels.entrySet()) p.setProperty("lvl." + e.getKey(), String.valueOf(e.getValue()));
             try {
                 Path f = file(user);
@@ -302,6 +312,25 @@ public class SpaceshipGarage extends JPanel {
             return new Result(true, s.name + " equipped!");
         }
 
+        Result buyRepairKit() {
+            if (data.getRepairKits() >= MAX_REPAIR_KITS)
+                return new Result(false, "You already carry the maximum of " + MAX_REPAIR_KITS + " repair kits.");
+            int coins = host.getCoins();
+            if (coins < REPAIR_KIT_PRICE)
+                return new Result(false, "Insufficient funds! A repair kit costs " + fmt(REPAIR_KIT_PRICE) + ".");
+            data.repairKits++;
+            if (!data.save()) {
+                data.repairKits--;
+                return new Result(false, "Could not save your garage. Purchase cancelled.");
+            }
+            if (!host.spendCoins(REPAIR_KIT_PRICE)) {
+                data.repairKits--;
+                if (!data.save()) System.err.println("Could not roll back an uncharged repair kit.");
+                return new Result(false, "Could not save your credits. Purchase cancelled.");
+            }
+            return new Result(true, "Repair kit added. It restores one lost heart when your next planet starts.");
+        }
+
         Result upgrade(ShipDef s, Stat st) {
             if (!data.isOwned(s)) return new Result(false, "Buy this ship before upgrading it.");
             int lv = data.level(s, st);
@@ -327,6 +356,18 @@ public class SpaceshipGarage extends JPanel {
 
     static String fmt(int n) { return String.format("%,d", n); }
 
+    /** Uses one repair kit from the given player's garage. Returns false if they have none. */
+    public static boolean useRepairKit(String username, boolean guest) {
+        GarageData d = GarageData.load(username, guest);
+        if (d.repairKits <= 0) return false;
+        d.repairKits--;
+        if (!d.save()) {
+            d.repairKits++;
+            return false;
+        }
+        return true;
+    }
+
     // =====================================================================
     //  STATE
     // =====================================================================
@@ -346,6 +387,7 @@ public class SpaceshipGarage extends JPanel {
     private final HudButton prev = new HudButton(null, HudButton.Style.DARK, HudButton.Icon.LEFT);
     private final HudButton next = new HudButton(null, HudButton.Style.DARK, HudButton.Icon.RIGHT);
     private final HudButton action = new HudButton("BUY", HudButton.Style.GOLD, HudButton.Icon.NONE);
+    private final HudButton repair = new HudButton("REPAIR KIT", HudButton.Style.CYAN, HudButton.Icon.NONE);
     private final HudButton[] upgradeBtns = new HudButton[4];
     private final ShipCard[] cards = new ShipCard[CATALOG.size()];
     private final Timer timer;
@@ -361,7 +403,7 @@ public class SpaceshipGarage extends JPanel {
         Random r = new Random(7);
         for (int i = 0; i < sx.length; i++) { sx[i] = r.nextFloat(); sy[i] = r.nextFloat() * 0.75f; ss[i] = 0.5f + r.nextFloat() * 1.8f; }
 
-        add(home); add(back); add(prev); add(next); add(action);
+        add(home); add(back); add(prev); add(next); add(action); add(repair);
         for (int i = 0; i < 4; i++) {
             final Stat st = Stat.values()[i];
             upgradeBtns[i] = new HudButton("UPGRADE", HudButton.Style.CYAN, HudButton.Icon.NONE);
@@ -375,6 +417,7 @@ public class SpaceshipGarage extends JPanel {
         prev.addActionListener(e -> select((selected - 1 + CATALOG.size()) % CATALOG.size(), -1));
         next.addActionListener(e -> select((selected + 1) % CATALOG.size(), 1));
         action.addActionListener(e -> onActionClicked());
+        repair.addActionListener(e -> show(service.buyRepairKit()));
 
         timer = new Timer(33, e -> tick());
         refresh();
@@ -423,6 +466,10 @@ public class SpaceshipGarage extends JPanel {
 
     private void refreshUI() {
         ShipDef d = CATALOG.get(selected);
+        int kits = data.getRepairKits();
+        repair.setText("REPAIR KIT  " + fmt(REPAIR_KIT_PRICE) + "\n" + kits + " / " + MAX_REPAIR_KITS + " held");
+        repair.setEnabled(kits < MAX_REPAIR_KITS);
+        repair.setToolTipText(kits < MAX_REPAIR_KITS ? "Restores one lost heart when a planet starts" : "You already carry the maximum");
         boolean owned = data.isOwned(d), eq = d.id.equals(data.getEquipped());
         if (!owned) { action.setText(fmt(d.price) + "\nBUY"); action.setStyle(HudButton.Style.GOLD); action.setEnabled(true); }
         else if (eq) { action.setText("EQUIPPED"); action.setStyle(HudButton.Style.GREEN); action.setEnabled(false); }
@@ -453,6 +500,7 @@ public class SpaceshipGarage extends JPanel {
         place(prev, 20, 515, 56, 90);
         place(next, 1204, 515, 56, 90);
         place(action, 925, 382, 315, 58);
+        place(repair, 900, 662, 220, 48);
         for (int i = 0; i < 4; i++) place(upgradeBtns[i], 288, 166 + i * 62, 72, 42);
         for (int i = 0; i < cards.length; i++) {
             boolean vis = i >= scrollOffset && i < scrollOffset + VISIBLE;

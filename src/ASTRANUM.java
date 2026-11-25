@@ -455,6 +455,15 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         startLevel(fromLevel);
     }
 
+    /** When a planet starts with a lost heart, Player 1 uses one repair kit from their garage to restore it. */
+    void applyRepairKit(){
+        if (account == null || lives >= 3) return;
+        if (SpaceshipGarage.useRepairKit(account.getUsername(), !account.canSaveProgress())) {
+            lives++;
+            setMsg("REPAIR KIT USED: +1 HEART", 150);
+        }
+    }
+
     void startLevel(int nl){
         level = nl; levelGoal = GOALS[level-1];
         levelProgress = 0; levelProgress2 = 0; levelBonus = 0;
@@ -480,6 +489,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         levelIntroTimer = 0;
         state = State.LEVEL_INTRO;
         message = ""; messageTimer = 0;
+        applyRepairKit();
         alienHint = "Level " + level + ": " + PLANETS[level-1] + " - " + TAGS[level-1];
         alienTimer = 220;
         updateTopPanelVisibility();
