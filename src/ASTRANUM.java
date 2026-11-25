@@ -107,6 +107,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     boolean sh1=false, mg1=false, sp1=false, db1=false;
     boolean sh2=false, mg2=false, sp2=false, db2=false;
     int sh1T=0, mg1T=0, sp1T=0, db1T=0;
+    // Player 1 uses the equipped garage ship's tuning; Player 2 has no garage ship and keeps the standard values.
+    ShipTuning tune1 = ShipTuning.STANDARD, tune2 = ShipTuning.STANDARD;
+    int sh1Max = 600;
     int sh2T=0, mg2T=0, sp2T=0, db2T=0;
 
     // ============ WORLD OBJECTS ============
@@ -677,9 +680,11 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     void updatePlayer(){
         double g = 0.55;
         if (p1Alive){
-            if (p1Up) v1Y -= 0.75;
-            if (p1Down) v1Y += 0.75;
-            v1Y += g; v1Y = Math.max(-9, Math.min(9, v1Y));
+            if (p1Up) v1Y -= tune1.thrust(0.75);
+            if (p1Down) v1Y += tune1.thrust(0.75);
+            v1Y += g;
+            double cap1 = tune1.speedCap(9);
+            v1Y = Math.max(-cap1, Math.min(cap1, v1Y));
             p1Y += (int)v1Y;
             int top = 70;
             int bot = (mode==Mode.VERSUS) ? (GH/2 - PH - 10) : (GH-100-PH);
@@ -1060,13 +1065,13 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 else if (p2Out)     endGame(p1Name + " WINS!  " + p2Name + " was eliminated.");
                 return;
             }
-            if (who==1) inv1=120; else inv2=120;
+            if (who==1) inv1=tune1.hitInvulnerability(120); else inv2=tune2.hitInvulnerability(120);
             setMsg((who==1?p1Name:p2Name)+": "+remaining+" HEART"+(remaining==1?"":"S")+" LEFT!", 100);
             return;
         }
 
         if (remaining > 0){
-            if (who==1) inv1=120; else inv2=120;
+            if (who==1) inv1=tune1.hitInvulnerability(120); else inv2=tune2.hitInvulnerability(120);
             setMsg((who==1?p1Name:p2Name)+": "+remaining+" HEART"+(remaining==1?"":"S")+" LEFT!", 100);
             return;
         }
@@ -1248,7 +1253,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     void activatePowerUp(int who, String type){
         SoundFX.play(SoundFX.powerup);
         switch (type){
-            case "SHIELD": if (who==1){ sh1=true; sh1T=600; } else { sh2=true; sh2T=600; } setMsg("SHIELD!", 70); break;
+            case "SHIELD": if (who==1){ sh1=true; sh1T=sh1Max=tune1.shieldFrames(600); } else { sh2=true; sh2T=600; } setMsg("SHIELD!", 70); break;
             case "MAGNET": if (who==1){ mg1=true; mg1T=600; } else { mg2=true; mg2T=600; } setMsg("MAGNET!", 70); break;
             case "SPEED":  if (who==1){ sp1=true; sp1T=360; } else { sp2=true; sp2T=360; } setMsg("HYPER SPEED!", 80); break;
             case "DOUBLE": if (who==1){ db1=true; db1T=600; } else { db2=true; db2T=600; } setMsg("2X SCORE!", 70); break;
@@ -1850,6 +1855,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         String username = account != null ? account.getUsername() : "guest";
         boolean guest = account == null || !account.canSaveProgress();
         setEquippedShip(SpaceshipGarage.getEquippedShipId(username, guest));
+        tune1 = ShipTuning.fromStats(SpaceshipGarage.getEquippedStats(username, guest));
     }
 
     void setEquippedShip(String shipId){
@@ -2044,7 +2050,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         g2.setFont(new Font("Arial",Font.BOLD,13));
 
         int y = 110;
-        if (sh1) { drawPow(g2,"P1 SHIELD",y,sh1T/600.0,powerColor("SHIELD")); y+=26; }
+        if (sh1) { drawPow(g2,"P1 SHIELD",y,sh1T/(double)sh1Max,powerColor("SHIELD")); y+=26; }
         if (mg1) { drawPow(g2,"P1 MAGNET",y,mg1T/600.0,powerColor("MAGNET")); y+=26; }
         if (sp1) { drawPow(g2,"P1 SPEED",y,sp1T/360.0,powerColor("SPEED")); y+=26; }
         if (db1) { drawPow(g2,"P1 2X",y,db1T/600.0,powerColor("DOUBLE")); y+=26; }
