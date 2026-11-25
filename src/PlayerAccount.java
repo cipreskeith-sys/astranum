@@ -1,3 +1,4 @@
+
 /** A registered player. Has a password and its progress is saved to disk. */
 public class PlayerAccount extends Account {
     private String salt;

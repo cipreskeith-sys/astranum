@@ -1,3 +1,4 @@
+
 /** A temporary session. No password, nothing is written to disk. */
 public class GuestAccount extends Account {
     public GuestAccount() { super("guest", "GUEST"); }

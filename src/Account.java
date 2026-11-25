@@ -1,3 +1,4 @@
+
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -11,6 +12,7 @@ import java.time.format.DateTimeFormatter;
  */
 public abstract class Account {
     public static final int MAX_LEVEL = 8;
+    public static final int STARTING_COINS = 20000;
     private static final DateTimeFormatter FMT =
             DateTimeFormatter.ofPattern("MMM d, yyyy  HH:mm").withZone(ZoneId.systemDefault());
 
@@ -26,6 +28,7 @@ public abstract class Account {
     private int unlockedLevel = 1;
     private int gamesPlayed;
     private int totalStars;
+    private int coins = STARTING_COINS;
     private long createdAt;
     private long lastLogin;
 
@@ -53,6 +56,7 @@ public abstract class Account {
     public int getUnlockedLevel()  { return unlockedLevel; }
     public int getGamesPlayed()    { return gamesPlayed; }
     public int getTotalStars()     { return totalStars; }
+    public int getCoins()          { return coins; }
     public long getCreatedAt()     { return createdAt; }
     public long getLastLogin()     { return lastLogin; }
     public String getCreatedText() { return FMT.format(Instant.ofEpochMilli(createdAt)); }
@@ -72,13 +76,27 @@ public abstract class Account {
     public void unlockLevel(int lvl) { unlockedLevel = Math.max(unlockedLevel, Math.max(1, Math.min(MAX_LEVEL, lvl))); }
     public void recordGame()         { gamesPlayed++; }
     public void addStars(int n)      { if (n > 0) totalStars += n; }
+    public void addCoins(int amount) {
+        if (amount > 0) coins = coins > Integer.MAX_VALUE - amount ? Integer.MAX_VALUE : coins + amount;
+    }
+    public boolean spendCoins(int amount) {
+        if (amount <= 0 || coins < amount) return false;
+        coins -= amount;
+        return true;
+    }
     public void touchLogin()         { lastLogin = System.currentTimeMillis(); }
 
     /** Used by AccountManager when reading a stored record. */
     void restoreStats(int suit, int visor, int high, int unlocked, int games, int stars, long created, long login) {
+        restoreStats(suit, visor, high, unlocked, games, stars, created, login, STARTING_COINS);
+    }
+
+    void restoreStats(int suit, int visor, int high, int unlocked, int games, int stars,
+                      long created, long login, int coins) {
         this.suitRGB = suit; this.visorRGB = visor; this.highScore = Math.max(0, high);
         this.unlockedLevel = Math.max(1, Math.min(MAX_LEVEL, unlocked));
         this.gamesPlayed = Math.max(0, games); this.totalStars = Math.max(0, stars);
+        this.coins = Math.max(0, coins);
         this.createdAt = created; this.lastLogin = login;
     }
 

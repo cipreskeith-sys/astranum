@@ -1,3 +1,4 @@
+
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -112,28 +113,31 @@ public class AccountManager {
 
     // ================= STORAGE =================
     /** Writes the file, but only if the active account is a saveable one (polymorphism). */
-    public void save() {
-        if (current != null && !current.canSaveProgress()) return;
-        writeFile();
+    public boolean save() {
+        if (current != null && !current.canSaveProgress()) return true;
+        return writeFile();
     }
 
     private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
     private static String dec(String s) { return URLDecoder.decode(s, StandardCharsets.UTF_8); }
 
-    private void writeFile() {
+    private boolean writeFile() {
         try {
             Files.createDirectories(file.getParent());
             List<String> lines = new ArrayList<>();
             for (PlayerAccount a : accounts.values()) {
                 lines.add(String.join("|", enc(a.getUsername()), enc(a.getDisplayName()), a.getSalt(), a.getPasswordHash(),
                         "" + a.getSuitRGB(), "" + a.getVisorRGB(), "" + a.getHighScore(), "" + a.getUnlockedLevel(),
-                        "" + a.getGamesPlayed(), "" + a.getTotalStars(), "" + a.getCreatedAt(), "" + a.getLastLogin()));
+                        "" + a.getGamesPlayed(), "" + a.getTotalStars(), "" + a.getCreatedAt(), "" + a.getLastLogin(),
+                        "credits=" + a.getCoins()));
             }
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             Files.write(tmp, lines, StandardCharsets.UTF_8);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            return true;
         } catch (IOException e) {
             System.err.println("Could not save accounts: " + e.getMessage());
+            return false;
         }
     }
 
@@ -148,12 +152,25 @@ public class AccountManager {
                     PlayerAccount a = new PlayerAccount(dec(p[0]), dec(p[1]), p[2], p[3]);
                     a.restoreStats(Integer.parseInt(p[4]), Integer.parseInt(p[5]), Integer.parseInt(p[6]),
                             Integer.parseInt(p[7]), Integer.parseInt(p[8]), Integer.parseInt(p[9]),
-                            Long.parseLong(p[10]), Long.parseLong(p[11]));
+                            Long.parseLong(p[10]), Long.parseLong(p[11]), storedCoins(p));
                     accounts.put(a.getUsername().toLowerCase(), a);
                 } catch (NumberFormatException skip) { /* ignore corrupt line */ }
             }
         } catch (IOException e) {
             System.err.println("Could not read accounts: " + e.getMessage());
         }
+    }
+
+    private static int storedCoins(String[] fields) {
+        for (int i = 12; i < fields.length; i++) {
+            if (!fields[i].startsWith("credits=")) continue;
+            try {
+                return Math.max(0, Integer.parseInt(fields[i].substring("credits=".length())));
+            } catch (NumberFormatException ex) {
+                System.err.println("Invalid saved credit balance; using the starter balance.");
+                return Account.STARTING_COINS;
+            }
+        }
+        return Account.STARTING_COINS;
     }
 }
