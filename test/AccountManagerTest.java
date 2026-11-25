@@ -40,8 +40,8 @@ public class AccountManagerTest {
         String raw = new String(Files.readAllBytes(tmp));
         check("password not stored in plain text", !raw.contains("secret"));
         String[] savedFields = raw.trim().split("\\|", -1);
-        check("credits are stored with the player account",
-            savedFields.length == 13 && savedFields[12].equals("credits=18500"));
+        check("credits and story progress are stored with the player account",
+            savedFields.length == 14 && savedFields[12].equals("credits=18500") && savedFields[13].equals("story=0"));
         Path legacyPath = tmp.resolveSibling("legacy-accounts.dat");
         String legacyRecord = String.join("|", Arrays.copyOf(savedFields, 12)) + "|500|legacy ship data";
         Files.write(legacyPath, Arrays.asList(legacyRecord));

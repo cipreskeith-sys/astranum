@@ -31,6 +31,9 @@ public abstract class Account {
     private int coins = STARTING_COINS;
     private long createdAt;
     private long lastLogin;
+    /** Bit i is set when memory fragment i (0 = Mercury ... 7 = Neptune) has been recovered. */
+    private int storyMask;
+    public static final int STORY_FRAGMENTS = 8;
 
     protected Account(String username, String displayName) {
         this.username = username;
@@ -58,6 +61,11 @@ public abstract class Account {
     public int getTotalStars()     { return totalStars; }
     public int getCoins()          { return coins; }
     public long getCreatedAt()     { return createdAt; }
+    public int getStoryMask()      { return storyMask; }
+    public int storyCount()        { return Integer.bitCount(storyMask); }
+    public boolean hasStoryFragment(int index) {
+        return index >= 0 && index < STORY_FRAGMENTS && (storyMask & (1 << index)) != 0;
+    }
     public long getLastLogin()     { return lastLogin; }
     public String getCreatedText() { return FMT.format(Instant.ofEpochMilli(createdAt)); }
     public String getLastLoginText(){ return FMT.format(Instant.ofEpochMilli(lastLogin)); }
@@ -85,6 +93,14 @@ public abstract class Account {
         return true;
     }
     public void touchLogin()         { lastLogin = System.currentTimeMillis(); }
+    /** Records a recovered memory fragment. Returns true only the first time it is recovered. */
+    public boolean addStoryFragment(int index) {
+        if (index < 0 || index >= STORY_FRAGMENTS) return false;
+        int bit = 1 << index;
+        if ((storyMask & bit) != 0) return false;
+        storyMask |= bit;
+        return true;
+    }
 
     /** Used by AccountManager when reading a stored record. */
     void restoreStats(int suit, int visor, int high, int unlocked, int games, int stars, long created, long login) {
@@ -93,10 +109,16 @@ public abstract class Account {
 
     void restoreStats(int suit, int visor, int high, int unlocked, int games, int stars,
                       long created, long login, int coins) {
+        restoreStats(suit, visor, high, unlocked, games, stars, created, login, coins, 0);
+    }
+
+    void restoreStats(int suit, int visor, int high, int unlocked, int games, int stars,
+                      long created, long login, int coins, int storyMask) {
         this.suitRGB = suit; this.visorRGB = visor; this.highScore = Math.max(0, high);
         this.unlockedLevel = Math.max(1, Math.min(MAX_LEVEL, unlocked));
         this.gamesPlayed = Math.max(0, games); this.totalStars = Math.max(0, stars);
         this.coins = Math.max(0, coins);
+        this.storyMask = storyMask & ((1 << STORY_FRAGMENTS) - 1);
         this.createdAt = created; this.lastLogin = login;
     }
 

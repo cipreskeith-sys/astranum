@@ -22,6 +22,9 @@ public class AccountManager {
     private final Path file;
     private final Map<String, PlayerAccount> accounts = new LinkedHashMap<>();
     private Account current;
+    /** True once the first registered pilot has claimed the old single-file story progress. */
+    private boolean legacyStoryClaimed;
+    static final String LEGACY_CLAIM_MARK = "#legacy_story_claimed";
 
     public AccountManager() { this(Paths.get(System.getProperty("user.home"), ".astranum", "accounts.dat")); }
 
@@ -79,6 +82,22 @@ public class AccountManager {
     public Account getCurrent()  { return current; }
     public boolean isLoggedIn()  { return current != null; }
     public int count()           { return accounts.size(); }
+    public boolean isLegacyStoryClaimed() { return legacyStoryClaimed; }
+
+    /**
+     * One-time migration: the first registered pilot to log in after the update receives the
+     * fragments from the old global story file. Returns false if it was already claimed or
+     * the current account cannot hold progress (guests).
+     */
+    public boolean claimLegacyStory(int legacyMask) {
+        if (legacyStoryClaimed || !(current instanceof PlayerAccount)) return false;
+        for (int i = 0; i < Account.STORY_FRAGMENTS; i++) {
+            if ((legacyMask & (1 << i)) != 0) current.addStoryFragment(i);
+        }
+        legacyStoryClaimed = true;
+        save();
+        return true;
+    }
 
     // ================= UPDATE =================
     public void updateDisplayName(String name) throws AccountException {
@@ -129,8 +148,9 @@ public class AccountManager {
                 lines.add(String.join("|", enc(a.getUsername()), enc(a.getDisplayName()), a.getSalt(), a.getPasswordHash(),
                         "" + a.getSuitRGB(), "" + a.getVisorRGB(), "" + a.getHighScore(), "" + a.getUnlockedLevel(),
                         "" + a.getGamesPlayed(), "" + a.getTotalStars(), "" + a.getCreatedAt(), "" + a.getLastLogin(),
-                        "credits=" + a.getCoins()));
+                        "credits=" + a.getCoins(), "story=" + a.getStoryMask()));
             }
+            if (legacyStoryClaimed) lines.add(LEGACY_CLAIM_MARK);
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             Files.write(tmp, lines, StandardCharsets.UTF_8);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
@@ -146,19 +166,34 @@ public class AccountManager {
         if (!Files.exists(file)) return;
         try {
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                if (line.equals(LEGACY_CLAIM_MARK)) { legacyStoryClaimed = true; continue; }
                 String[] p = line.split("\\|", -1);
                 if (p.length < 12) continue;
                 try {
                     PlayerAccount a = new PlayerAccount(dec(p[0]), dec(p[1]), p[2], p[3]);
                     a.restoreStats(Integer.parseInt(p[4]), Integer.parseInt(p[5]), Integer.parseInt(p[6]),
                             Integer.parseInt(p[7]), Integer.parseInt(p[8]), Integer.parseInt(p[9]),
-                            Long.parseLong(p[10]), Long.parseLong(p[11]), storedCoins(p));
+                            Long.parseLong(p[10]), Long.parseLong(p[11]), storedCoins(p), storedStory(p));
                     accounts.put(a.getUsername().toLowerCase(), a);
                 } catch (NumberFormatException skip) { /* ignore corrupt line */ }
             }
         } catch (IOException e) {
             System.err.println("Could not read accounts: " + e.getMessage());
         }
+    }
+
+    /** Story fragments are an optional "story=N" field; older files simply have none. */
+    private static int storedStory(String[] fields) {
+        for (int i = 12; i < fields.length; i++) {
+            if (!fields[i].startsWith("story=")) continue;
+            try {
+                return Integer.parseInt(fields[i].substring("story=".length()));
+            } catch (NumberFormatException ex) {
+                System.err.println("Invalid saved story progress; starting with no fragments.");
+                return 0;
+            }
+        }
+        return 0;
     }
 
     private static int storedCoins(String[] fields) {
