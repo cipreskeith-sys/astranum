@@ -202,14 +202,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             openGarage();
         });
         storyProgress.addListener(planet -> SwingUtilities.invokeLater(() ->
-            astronautDialogue.play(java.util.List.of(
-                new DialogueBox.Line(DialogueBox.Expression.EXCITED,
-                    "We did it! I remembered something from " + planet.displayName() + "."),
-                new DialogueBox.Line(DialogueBox.Expression.HAPPY,
-                    planet.theme() + ": " + planet.memory()),
-                new DialogueBox.Line(DialogueBox.Expression.CONFUSED,
-                    "Should we continue the journey?",
-                    "Yes, keep exploring!", "Let me view the collection")),
+            astronautDialogue.play(NovaDialogue.forMemory(planet, storyProgress.count()),
                 choice -> {
                     if (choice == 1) {
                         showStoryCollection();
@@ -3655,7 +3648,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
         Boss(boolean planet,int bossLevel){
             this.planet=planet; this.bossLevel=bossLevel; size=planet?210:112;
-            maxHp=hp=planet?(bossLevel==1?25:90+bossLevel*10):20+bossLevel*3;
+            maxHp=hp=planet?(bossLevel==1?60:90+bossLevel*10):20+bossLevel*3;
             name=planet?PLANET_BOSSES[bossLevel-1]:CHECKPOINT_BOSSES[bossLevel-1];
             color=BOSS_COLORS[bossLevel-1];
             targetX=planet?GW-size-40:GW-size-90;

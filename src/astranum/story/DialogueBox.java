@@ -40,6 +40,9 @@ public class DialogueBox extends JPanel {
             this.text = text;
             this.choices = List.of(choices);
         }
+
+        public String text() { return text; }
+        public List<String> choices() { return choices; }
     }
 
     private static final Color BG = new Color(8, 20, 48, 230);
