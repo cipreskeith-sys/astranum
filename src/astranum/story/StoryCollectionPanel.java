@@ -172,12 +172,18 @@ public class StoryCollectionPanel extends JPanel {
         g.drawString("ASTRONAUT", 168, 193);
         g.setFont(new Font("Arial", Font.BOLD, 15));
         g.setColor(TEXT);
-        String text = progress.isComplete()
-                ? "We did it... All 8 memories are back. Now I remember. I'm not alone."
-                : "This is your journey, explorer! Collect all 8 puzzle pieces to uncover the truth about our mission.";
-        drawWrapped(g, text, 168, 216, 864, 20, 2);
+        drawWrapped(g, objectiveText(progress), 168, 216, 864, 20, 2);
         g.setColor(CYAN);
         g.fillPolygon(new int[]{1040, 1050, 1060}, new int[]{220, 230, 220}, 3);
+    }
+
+    /** What the companion says right now: the next planet to explore, or the ending once all 8 are recovered. */
+    public static String objectiveText(StoryProgress progress) {
+        StoryPlanet next = progress.nextObjective();
+        if (next == null) {
+            return "We did it... All 8 memories are back. Now I remember. I'm not alone.";
+        }
+        return "Next objective: explore " + next.displayName() + ". Each memory brings us closer to the truth about our mission.";
     }
 
     private void drawCollection(Graphics2D g) {

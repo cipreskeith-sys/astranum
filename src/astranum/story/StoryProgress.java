@@ -53,6 +53,14 @@ public class StoryProgress {
         return n;
     }
 
+    /** The next planet to explore, or null once every memory is recovered. */
+    public StoryPlanet nextObjective() {
+        for (StoryPlanet planet : StoryPlanet.values()) {
+            if (!isCollected(planet)) return planet;
+        }
+        return null;
+    }
+
     public boolean isComplete() {
         return count() == StoryPlanet.values().length;
     }
