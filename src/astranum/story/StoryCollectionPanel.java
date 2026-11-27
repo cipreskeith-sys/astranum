@@ -240,9 +240,11 @@ public class StoryCollectionPanel extends JPanel {
             }
         }
         if (pictured) {
-            g.setPaint(new GradientPaint(0, r.y + r.height - 30, new Color(0, 0, 0, 0),
-                    0, r.y + r.height, new Color(0, 0, 0, 170)));
-            g.fillRect(r.x, r.y + r.height - 30, r.width, 30);
+            g.setPaint(new GradientPaint(0, r.y + r.height - 26, new Color(0, 0, 0, 0),
+                    0, r.y + r.height - 14, new Color(0, 0, 0, 215)));
+            g.fillRect(r.x, r.y + r.height - 26, r.width, 12);
+            g.setColor(new Color(0, 0, 0, 215));
+            g.fillRect(r.x, r.y + r.height - 14, r.width, 14);
         }
         g.setClip(oldClip);
 
@@ -250,9 +252,9 @@ public class StoryCollectionPanel extends JPanel {
         g.setColor(chosen ? CYAN : collected ? new Color(190, 225, 255, 170) : new Color(88, 98, 128));
         g.draw(shape);
 
-        g.setFont(new Font("Arial", Font.BOLD, 13));
+        g.setFont(new Font("Arial", Font.BOLD, pictured ? 11 : 13));
         g.setColor(collected ? GOLD : new Color(170, 185, 215));
-        drawCentered(g, planet.displayName().toUpperCase(), r.x + r.width / 2, r.y + r.height - (pictured ? 10 : 18));
+        drawCentered(g, planet.displayName().toUpperCase(), r.x + r.width / 2, r.y + r.height - (pictured ? 4 : 14));
     }
 
     private void drawDetail(Graphics2D g) {
@@ -311,12 +313,17 @@ public class StoryCollectionPanel extends JPanel {
     }
 
     private void drawLock(Graphics2D g, int cx, int cy) {
-        g.setColor(new Color(13, 20, 42, 220));
-        g.fillRoundRect(cx - 13, cy - 1, 26, 20, 5, 5);
-        g.setColor(new Color(188, 201, 223));
-        g.setStroke(new BasicStroke(3f));
-        g.drawArc(cx - 8, cy - 13, 16, 22, 0, 180);
-        g.fillOval(cx - 2, cy + 5, 4, 4);
+        // A soft light disc behind the lock so it stays visible on dark pieces.
+        g.setColor(new Color(120, 150, 210, 45));
+        g.fillOval(cx - 26, cy - 22, 52, 52);
+        g.setColor(new Color(225, 235, 252));
+        g.setStroke(new BasicStroke(3.5f));
+        g.drawArc(cx - 9, cy - 16, 18, 26, 0, 180);
+        g.setColor(new Color(170, 188, 222));
+        g.fillRoundRect(cx - 14, cy - 2, 28, 22, 6, 6);
+        g.setColor(new Color(40, 52, 88));
+        g.fillOval(cx - 3, cy + 5, 6, 6);
+        g.fillRect(cx - 1, cy + 9, 2, 6);
     }
 
     private void drawAstronaut(Graphics2D g, int x, int y, double scale, boolean happy) {
