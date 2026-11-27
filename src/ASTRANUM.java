@@ -45,7 +45,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         new Color(240,120,50), new Color(190,210,60), new Color(60,200,170), new Color(235,70,60),
         new Color(235,165,80), new Color(200,170,235), new Color(90,225,235), new Color(120,105,255)};
 
-    enum State { INTRO, AUTH, ACCOUNT, ACCOUNT_FORM, MENU, MODE_SELECT, SOLO_MENU, SOLO_LEVELS, STORY_COLLECTION, PROFILE, HOWTO, GARAGE, LEVELS, LEVEL_INTRO, PLAYING, PAUSED, REVIVE, LEVEL_COMPLETE, GAME_OVER, VICTORY }
+    enum State { INTRO, AUTH, ACCOUNT, ACCOUNT_FORM, MENU, MODE_SELECT, SOLO_LEVELS, STORY_COLLECTION, PROFILE, HOWTO, GARAGE, LEVELS, LEVEL_INTRO, PLAYING, PAUSED, REVIVE, LEVEL_COMPLETE, GAME_OVER, VICTORY }
     enum Mode { SOLO, COOP, VERSUS }
 
     static final int MENU_ITEMS = 5;
@@ -192,18 +192,6 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         this.frame = f;
         this.fullScreenManager = f == null ? null : new FullScreenManager(f);
         storyCollection.setOnBack(this::closeStoryCollection);
-        storyCollection.setOnPlanetSelection(() -> {
-            storyCollection.setVisible(false);
-            mode = Mode.SOLO;
-            updateTopPanelVisibility();
-            levelCursor = unlockedLevel;
-            state = State.SOLO_LEVELS;
-            SoundFX.play(SoundFX.click);
-        });
-        storyCollection.setOnGarage(() -> {
-            storyCollection.setVisible(false);
-            openGarage();
-        });
         storyProgress.addListener(planet -> SwingUtilities.invokeLater(() ->
             astronautDialogue.play(NovaDialogue.forMemory(planet, storyProgress.count()),
                 choice -> {
@@ -233,8 +221,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             @Override public int getPilotLevel() { return Math.max(1, unlockedLevel); }
             @Override public double getLevelProgress() { return (levelProgress <= 0) ? 0.0 : Math.min(1.0, levelProgress / (double) Math.max(1, levelGoal)); }
             @Override public void onEquipChanged(String shipId) { setEquippedShip(shipId); }
-            @Override public void onHome() { goSoloMenu(); }
-            @Override public void onBack() { goSoloMenu(); }
+            @Override public void onHome() { goSoloHub(); }
+            @Override public void onBack() { goSoloHub(); }
         });
         refreshEquippedShip();
         garagePanel.setVisible(false);
@@ -292,7 +280,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     boolean menuScene(){
         switch (state){
             case AUTH: case ACCOUNT: case ACCOUNT_FORM: case MENU: case MODE_SELECT:
-            case SOLO_MENU: case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS: return true;
+            case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS: return true;
             default: return false;
         }
     }
@@ -414,10 +402,12 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         SoundFX.playMusic("menu");
     }
 
-    void goSoloMenu(){
+    void goSoloHub(){
         if (garagePanel != null) garagePanel.setVisible(false);
-        state = State.SOLO_MENU;
-        menuIndex = 1;
+        mode = Mode.SOLO;
+        updateTopPanelVisibility();
+        levelCursor = unlockedLevel;
+        state = State.SOLO_LEVELS;
         requestFocusInWindow();
         SoundFX.playMusic("menu");
     }
@@ -437,8 +427,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void closeStoryCollection(){
-        state = State.SOLO_MENU;
-        menuIndex = 2;
+        state = State.SOLO_LEVELS;
+        levelCursor = unlockedLevel;
         storyCollection.setVisible(false);
         SoundFX.play(SoundFX.click);
         requestFocusInWindow();
@@ -613,7 +603,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         switch (state){
             case INTRO: updateIntro(); break;
             case AUTH: case ACCOUNT: case ACCOUNT_FORM:
-            case MENU: case MODE_SELECT: case SOLO_MENU: case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS:
+            case MENU: case MODE_SELECT: case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS:
                 updateBackdrop(1.4); break;
             case LEVEL_INTRO: updateLevelIntro(); break;
             case PLAYING: if (hitStop>0) hitStop--; else updateGame(); break;
@@ -1422,8 +1412,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case ACCOUNT_FORM: return "ACCOUNT";
             case MENU: return "MENU";
             case MODE_SELECT: return "CHOOSE MODE";
-            case SOLO_MENU: return "SOLO MODE";
-            case SOLO_LEVELS: return "SELECT PLANET";
+            case SOLO_LEVELS: return "SOLO MODE";
             case STORY_COLLECTION: return "STORY COLLECTION";
             case PROFILE: return "CUSTOMIZE";
             case HOWTO: return "HOW TO PLAY";
@@ -1607,7 +1596,6 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case ACCOUNT_FORM: drawAccountForm(g2); break;
             case MENU: drawMenu(g2); break;
             case MODE_SELECT: drawModeSelect(g2); break;
-            case SOLO_MENU: drawSoloMenu(g2); break;
             case SOLO_LEVELS: drawSoloLevels(g2); break;
             case STORY_COLLECTION: break;
             case PROFILE: drawProfile(g2); break;
@@ -2389,7 +2377,6 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     Rectangle menuRect(int i){ return menuArt.rect(i); }
     Rectangle modeRect(int i){ return new Rectangle(GW/2-200,180+i*90,400,70); }
-    Rectangle soloOptionRect(int i){ return new Rectangle(GW/2-235,175+i*115,470,92); }
     Rectangle levelRect(int i){ return new Rectangle(30+i*135,200,120,240); }
     Rectangle backRect(){ return new Rectangle(GW/2-110,545,220,50); }
     Rectangle howToBackRect(){ return new Rectangle(GW-240, GH-70, 200, 50); }
@@ -2428,86 +2415,178 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         drawCentered(g2,"UP / DOWN + ENTER, or click.  Tip: customize your pilot first!",510);
     }
 
-    void drawSoloMenu(Graphics2D g2){
-        g2.setColor(new Color(0,0,20,180));
-        g2.fillRect(0,0,GW,GH);
-        g2.setColor(Color.CYAN);
-        g2.setFont(new Font("Arial",Font.BOLD,44));
-        drawCentered(g2,"PLAY - SOLO",105);
+    static final String[] PLANET_BLURBS = {
+        "The smallest planet, but full of challenges. A harsh world where only the strongest survive.",
+        "A hot, cloud-wrapped world. Our original mission began here, chasing signals through the thick haze.",
+        "Home: the blue world we left behind, and the reason every memory matters.",
+        "A red desert with a dark past. The accident happened in its orbit, and the hazards are fiercer here.",
+        "A giant of storms and gravity. A mysterious signal still echoes from beyond its moons.",
+        "A ringed world with a shadowed heart. Your crew was lost somewhere in its rings.",
+        "A pale, tilted world. This is where our course was changed, and where the truth begins.",
+        "The farthest world, cold and deep blue. The final memory waits here."
+    };
 
-        String[] names = {"START ADVENTURE", "SPACESHIP GARAGE", "STORY COLLECTION"};
-        String[] desc = {
-            "Choose a planet and continue your single-player journey.",
-            "Browse ships, purchase new ones, equip them and upgrade their stats.",
-            "Collect memory fragments and uncover the Lost Astronaut storyline."
-        };
-        for (int i=0;i<names.length;i++){
-            Rectangle r = soloOptionRect(i);
-            boolean sel = i==menuIndex;
-            g2.setPaint(new GradientPaint(r.x,r.y,sel?new Color(0,160,215):new Color(28,34,80),
-                r.x,r.y+r.height,sel?new Color(0,80,150):new Color(14,14,45)));
-            g2.fillRoundRect(r.x,r.y,r.width,r.height,26,26);
-            g2.setStroke(new BasicStroke(sel?3f:1.5f));
-            g2.setColor(sel?Color.CYAN:new Color(90,110,180));
-            g2.drawRoundRect(r.x,r.y,r.width,r.height,26,26);
-            g2.setStroke(new BasicStroke(1));
-            g2.setFont(new Font("Arial",Font.BOLD,23));
-            g2.setColor(Color.WHITE);
-            g2.drawString(names[i],r.x+24,r.y+36);
-            g2.setFont(new Font("Arial",Font.PLAIN,14));
-            g2.setColor(new Color(200,220,255));
-            g2.drawString(desc[i],r.x+24,r.y+66);
-        }
-        drawBtn(g2,backRect(),"BACK",false,true);
-        g2.setColor(Color.LIGHT_GRAY);
-        g2.setFont(new Font("Arial",Font.PLAIN,14));
-        drawCentered(g2,"UP / DOWN + ENTER, or click",500);
+    Rectangle soloTileRect(int i){ return new Rectangle(40+i*348,76,323,74); }
+    Rectangle hubCardRect(int i){ return new Rectangle(40+(i%4)*136,170+(i/4)*158,124,146); }
+    Rectangle startRect(){ return new Rectangle(676,432,304,34); }
+    Rectangle soloBackRect(){ return new Rectangle(GW/2-110,590,220,44); }
+
+    /** Starts the highlighted planet if the pilot has reached it. */
+    void startSelectedPlanet(){
+        if (levelCursor<=unlockedLevel){
+            mode = Mode.SOLO;
+            updateTopPanelVisibility();
+            startGame(levelCursor);
+        } else SoundFX.play(SoundFX.wrong);
     }
 
-    /** Solo-only planet picker. */
+    /** Draws a planet picture as a disc, cropped from its artwork. Locked planets are dimmed. */
+    void drawPlanetDisc(Graphics2D g, int cx, int cy, int d, int index, boolean locked){
+        java.awt.image.BufferedImage art = astranum.story.StoryArt.image(astranum.story.StoryPlanet.values()[index]);
+        Shape oldClip = g.getClip();
+        g.setClip(new Ellipse2D.Float(cx-d/2f, cy-d/2f, d, d));
+        if (art != null){
+            double k = art.getWidth()/944.0;
+            int sx = (int)(572*k), sy = (int)(17*k), ss = (int)(236*k);
+            g.drawImage(art.getSubimage(sx, sy, ss, ss), cx-d/2, cy-d/2, d, d, null);
+        } else {
+            g.setPaint(new GradientPaint(cx-d/2f, cy-d/2f, SKY_TOP[index].brighter(), cx+d/2f, cy+d/2f, SKY_BOT[index]));
+            g.fillOval(cx-d/2, cy-d/2, d, d);
+        }
+        g.setClip(oldClip);
+        if (locked){
+            g.setColor(new Color(0,0,0,170));
+            g.fillOval(cx-d/2, cy-d/2, d, d);
+        }
+        g.setColor(new Color(150,220,255,120));
+        g.setStroke(new BasicStroke(2f));
+        g.drawOval(cx-d/2, cy-d/2, d, d);
+        g.setStroke(new BasicStroke(1));
+    }
+
+    static java.util.List<String> wrapText(String text, FontMetrics fm, int maxWidth){
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String word : text.split(" ")){
+            String trial = cur.length()==0 ? word : cur + " " + word;
+            if (fm.stringWidth(trial) > maxWidth && cur.length() > 0){
+                lines.add(cur.toString());
+                cur = new StringBuilder(word);
+            } else cur = new StringBuilder(trial);
+        }
+        if (cur.length() > 0) lines.add(cur.toString());
+        return lines;
+    }
+
+    void drawHubStars(Graphics2D g2){
+        Random rnd = new Random(11);
+        g2.setColor(new Color(220,235,255,150));
+        for (int i=0;i<90;i++){
+            int x = rnd.nextInt(GW), y = rnd.nextInt(GH);
+            g2.fillOval(x, y, 2, 2);
+        }
+    }
+
+    /** The Solo hub: planet selection, garage and story in one place. */
     void drawSoloLevels(Graphics2D g2){
-        g2.setColor(new Color(0,0,20,180));
+        g2.setPaint(new GradientPaint(0,0,new Color(3,6,24),0,GH,new Color(8,18,52)));
         g2.fillRect(0,0,GW,GH);
-        g2.setColor(Color.CYAN);
-        g2.setFont(new Font("Arial",Font.BOLD,44));
-        drawCentered(g2,"SOLO - SELECT PLANET",80);
-        g2.setFont(new Font("Arial",Font.PLAIN,14));
-        g2.setColor(Color.LIGHT_GRAY);
-        drawCentered(g2,"Beat a planet to unlock the next one. Completing a level auto-advances to the next planet.", 108);
+        drawHubStars(g2);
+
+        g2.setFont(new Font("Arial",Font.BOLD,34));
+        g2.setColor(new Color(60,180,255,90));
+        drawCentered(g2,"SOLO MODE",61);
+        g2.setColor(new Color(150,235,255));
+        drawCentered(g2,"SOLO MODE",58);
+
+        String[] titles = {"PLANET SELECTION","SPACESHIP GARAGE","STORY COLLECTION"};
+        String[] subs = {"(8 PLANETS)","(UPGRADES)","(MEMORY FRAGMENTS)"};
+        for (int i=0;i<3;i++){
+            Rectangle r = soloTileRect(i);
+            boolean active = i==0;
+            boolean story = i==2;
+            g2.setPaint(new GradientPaint(r.x,r.y,new Color(16,30,70),r.x,r.y+r.height,new Color(8,14,40)));
+            g2.fillRoundRect(r.x,r.y,r.width,r.height,18,18);
+            g2.setStroke(new BasicStroke(active?3f:1.5f));
+            g2.setColor(active ? new Color(70,220,255) : story ? new Color(255,205,60) : new Color(70,95,170));
+            g2.drawRoundRect(r.x,r.y,r.width,r.height,18,18);
+            g2.setStroke(new BasicStroke(1));
+            g2.setFont(new Font("Arial",Font.BOLD,17));
+            g2.setColor(Color.WHITE);
+            g2.drawString(titles[i], r.x+22, r.y+34);
+            g2.setFont(new Font("Arial",Font.PLAIN,13));
+            g2.setColor(new Color(170,190,230));
+            g2.drawString(subs[i], r.x+22, r.y+56);
+        }
 
         for (int i=0;i<MAX_LEVEL;i++){
-            Rectangle r = levelRect(i);
-            boolean unlocked = (i+1)<=unlockedLevel;
-            boolean sel = (i+1)==levelCursor;
-            g2.setPaint(new GradientPaint(r.x,r.y,SKY_TOP[i].brighter(),r.x,r.y+r.height,SKY_BOT[i]));
-            g2.fillRoundRect(r.x,r.y,r.width,r.height,20,20);
-            if (!unlocked){
-                g2.setColor(new Color(0,0,0,170));
-                g2.fillRoundRect(r.x,r.y,r.width,r.height,20,20);
-            }
-            g2.setStroke(new BasicStroke(sel?3f:1.5f));
-            g2.setColor(sel?Color.CYAN:new Color(120,130,190));
-            g2.drawRoundRect(r.x,r.y,r.width,r.height,20,20);
+            Rectangle r = hubCardRect(i);
+            boolean unlocked = (i+1) <= unlockedLevel;
+            boolean sel = (i+1) == levelCursor;
+            g2.setPaint(new GradientPaint(r.x,r.y,new Color(18,30,72),r.x,r.y+r.height,new Color(8,12,38)));
+            g2.fillRoundRect(r.x,r.y,r.width,r.height,18,18);
+            g2.setStroke(new BasicStroke(sel?3f:1.2f));
+            g2.setColor(sel ? new Color(70,220,255) : new Color(60,80,150));
+            g2.drawRoundRect(r.x,r.y,r.width,r.height,18,18);
             g2.setStroke(new BasicStroke(1));
-
-            g2.setColor(unlocked?Color.WHITE:Color.GRAY);
-            g2.setFont(new Font("Arial",Font.BOLD,42));
-            String num = String.valueOf(i+1);
-            g2.drawString(num, r.x+(r.width-g2.getFontMetrics().stringWidth(num))/2, r.y+52);
-
             g2.setFont(new Font("Arial",Font.BOLD,13));
-            String pn = PLANETS[i];
-            g2.drawString(pn, r.x+(r.width-g2.getFontMetrics().stringWidth(pn))/2, r.y+80);
-
-            Planet3D demo = new Planet3D(r.x+35, r.y+100, 50, PLANETS[i], 1.0);
-            demo.draw(g2);
-
-            g2.setFont(new Font("Arial",Font.PLAIN,12));
-            g2.setColor(unlocked?new Color(255,215,0):Color.GRAY);
-            String goal = unlocked?"Goal: "+GOALS[i]:"LOCKED";
-            g2.drawString(goal, r.x+(r.width-g2.getFontMetrics().stringWidth(goal))/2, r.y+220);
+            g2.setColor(sel ? new Color(255,215,60) : Color.WHITE);
+            int nw = g2.getFontMetrics().stringWidth(PLANETS[i]);
+            g2.drawString(PLANETS[i], r.x+(r.width-nw)/2, r.y+22);
+            drawPlanetDisc(g2, r.x+r.width/2, r.y+64, 84, i, !unlocked);
+            String tag = unlocked ? (sel ? "SELECTED" : "GOAL " + GOALS[i]) : "LOCKED";
+            g2.setFont(new Font("Arial",Font.BOLD,12));
+            g2.setColor(sel && unlocked ? new Color(120,255,170) : unlocked ? new Color(255,215,60) : new Color(140,150,175));
+            int tw = g2.getFontMetrics().stringWidth(tag);
+            g2.drawString(tag, r.x+(r.width-tw)/2, r.y+r.height-14);
         }
-        drawBtn(g2,backRect(),"BACK",false,true);
+
+        Rectangle d = new Rectangle(596,170,464,304);
+        g2.setPaint(new GradientPaint(d.x,d.y,new Color(16,30,72),d.x,d.y+d.height,new Color(8,14,42)));
+        g2.fillRoundRect(d.x,d.y,d.width,d.height,20,20);
+        g2.setStroke(new BasicStroke(2f));
+        g2.setColor(new Color(70,220,255));
+        g2.drawRoundRect(d.x,d.y,d.width,d.height,20,20);
+        g2.setStroke(new BasicStroke(1));
+        int idx = levelCursor-1;
+        boolean chosenUnlocked = levelCursor <= unlockedLevel;
+        g2.setFont(new Font("Arial",Font.BOLD,22));
+        g2.setColor(new Color(255,215,60));
+        String name = PLANETS[idx].toUpperCase();
+        int nameW = g2.getFontMetrics().stringWidth(name);
+        g2.drawString(name, d.x+(d.width-nameW)/2, d.y+38);
+        drawPlanetDisc(g2, d.x+d.width/2, d.y+118, 136, idx, !chosenUnlocked);
+        g2.setFont(new Font("Arial",Font.PLAIN,14));
+        g2.setColor(new Color(215,228,255));
+        int ty = d.y+208;
+        for (String line : wrapText(PLANET_BLURBS[idx], g2.getFontMetrics(), d.width-60)){
+            int lw = g2.getFontMetrics().stringWidth(line);
+            g2.drawString(line, d.x+(d.width-lw)/2, ty);
+            ty += 19;
+        }
+        drawBtn(g2, startRect(), chosenUnlocked ? "START MISSION" : "LOCKED", true, chosenUnlocked);
+
+        Rectangle n = new Rectangle(40,500,1020,70);
+        g2.setPaint(new GradientPaint(n.x,n.y,new Color(40,26,110),n.x,n.y+n.height,new Color(12,14,50)));
+        g2.fillRoundRect(n.x,n.y,n.width,n.height,18,18);
+        g2.setStroke(new BasicStroke(2f));
+        g2.setColor(new Color(150,110,255));
+        g2.drawRoundRect(n.x,n.y,n.width,n.height,18,18);
+        g2.setStroke(new BasicStroke(1));
+        g2.setColor(new Color(90,220,255));
+        g2.fillOval(n.x+22,n.y+20,26,26);
+        g2.setFont(new Font("Arial",Font.BOLD,15));
+        g2.setColor(new Color(255,215,60));
+        g2.drawString("NOVA", n.x+64, n.y+30);
+        g2.setFont(new Font("Arial",Font.PLAIN,15));
+        g2.setColor(Color.WHITE);
+        int ny = n.y+52;
+        for (String line : wrapText(astranum.story.StoryCollectionPanel.objectiveText(storyProgress), g2.getFontMetrics(), n.width-100)){
+            g2.drawString(line, n.x+64, ny);
+            ny += 18;
+        }
+
+        drawBtn(g2, soloBackRect(), "BACK", false, true);
     }
 
     void drawLevelSelect(Graphics2D g2){ drawSoloLevels(g2); }
@@ -2876,27 +2955,16 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 else if (confirm) chooseMode();
                 else if (k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=1; SoundFX.play(SoundFX.click); }
                 break;
-            case SOLO_MENU:
-                if (k==KeyEvent.VK_UP||k==KeyEvent.VK_W||k==KeyEvent.VK_DOWN||k==KeyEvent.VK_S){
-                    menuIndex=(menuIndex+1)%3; SoundFX.play(SoundFX.click);
-                }
-                else if (confirm) activateSoloMenu(menuIndex);
-                else if (k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=0; SoundFX.play(SoundFX.click); }
-                break;
             case STORY_COLLECTION:
                 if (k==KeyEvent.VK_ESCAPE) closeStoryCollection();
                 break;
             case SOLO_LEVELS:
                 if (k==KeyEvent.VK_LEFT||k==KeyEvent.VK_A){ levelCursor=Math.max(1,levelCursor-1); SoundFX.play(SoundFX.click); }
                 else if (k==KeyEvent.VK_RIGHT||k==KeyEvent.VK_D){ levelCursor=Math.min(MAX_LEVEL,levelCursor+1); SoundFX.play(SoundFX.click); }
-                else if (confirm){
-                    if (levelCursor<=unlockedLevel) {
-                        mode = Mode.SOLO;
-                        updateTopPanelVisibility();
-                        startGame(levelCursor);
-                    } else SoundFX.play(SoundFX.wrong);
-                }
-                else if (k==KeyEvent.VK_ESCAPE){ state=State.SOLO_MENU; menuIndex=0; SoundFX.play(SoundFX.click); }
+                else if (k==KeyEvent.VK_UP||k==KeyEvent.VK_W){ levelCursor=Math.max(1,levelCursor-4); SoundFX.play(SoundFX.click); }
+                else if (k==KeyEvent.VK_DOWN||k==KeyEvent.VK_S){ levelCursor=Math.min(MAX_LEVEL,levelCursor+4); SoundFX.play(SoundFX.click); }
+                else if (confirm) startSelectedPlanet();
+                else if (k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=0; SoundFX.play(SoundFX.click); }
                 break;
             case PROFILE:
                 if (k==KeyEvent.VK_TAB){ profileEditing = (profileEditing==1)?2:1; SoundFX.play(SoundFX.click); }
@@ -2913,7 +2981,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 if (confirm||k==KeyEvent.VK_ESCAPE){ state=State.MENU; menuIndex=3; SoundFX.play(SoundFX.click); }
                 break;
             case GARAGE:
-                if (k==KeyEvent.VK_ESCAPE) goSoloMenu();
+                if (k==KeyEvent.VK_ESCAPE) goSoloHub();
                 break;
             case LEVELS:
                 if (k==KeyEvent.VK_LEFT||k==KeyEvent.VK_A){ levelCursor=Math.max(1,levelCursor-1); SoundFX.play(SoundFX.click); }
@@ -2972,27 +3040,12 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         SoundFX.play(SoundFX.click);
         switch (idx){
             case 0:
-                menuIndex=0;
-                state=State.SOLO_MENU;
+                goSoloHub();
                 break;
             case 1: menuIndex=0; state=State.MODE_SELECT; break;
             case 2: openAccount(); break;
             case 3: state=State.HOWTO; break;
             default: doLogout(); break;
-        }
-    }
-
-    void activateSoloMenu(int idx){
-        SoundFX.play(SoundFX.click);
-        if (idx==0){
-            mode=Mode.SOLO;
-            updateTopPanelVisibility();
-            levelCursor=unlockedLevel;
-            state=State.SOLO_LEVELS;
-        } else if (idx==1) {
-            openGarage();
-        } else {
-            showStoryCollection();
         }
     }
 
@@ -3028,10 +3081,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             for (int i=0;i<ACCT_BTNS.length;i++) if (acctBtnRect(i).contains(p)) menuIndex=i;
         } else if (state==State.MODE_SELECT){
             for (int i=0;i<3;i++) if (modeRect(i).contains(p)) menuIndex=i;
-        } else if (state==State.SOLO_MENU){
-            for (int i=0;i<3;i++) if (soloOptionRect(i).contains(p)) menuIndex=i;
         } else if (state==State.SOLO_LEVELS || state==State.LEVELS){
-            for (int i=0;i<MAX_LEVEL;i++) if (levelRect(i).contains(p)) levelCursor=i+1;
+            for (int i=0;i<MAX_LEVEL;i++) if (hubCardRect(i).contains(p)) levelCursor=i+1;
         }
     }
 
@@ -3055,24 +3106,16 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 if (backRect().contains(p)){ state=State.MENU; menuIndex=1; SoundFX.play(SoundFX.click); break; }
                 for (int i=0;i<3;i++) if (modeRect(i).contains(p)){ menuIndex=i; chooseMode(); break; }
                 break;
-            case SOLO_MENU:
-                if (backRect().contains(p)){ state=State.MENU; menuIndex=0; SoundFX.play(SoundFX.click); break; }
-                for (int i=0;i<3;i++) if (soloOptionRect(i).contains(p)){ menuIndex=i; activateSoloMenu(i); break; }
-                break;
             case STORY_COLLECTION:
                 if (backRect().contains(p)) closeStoryCollection();
                 break;
             case SOLO_LEVELS:
-                if (backRect().contains(p)){ state=State.SOLO_MENU; menuIndex=0; SoundFX.play(SoundFX.click); break; }
+                if (soloBackRect().contains(p)){ state=State.MENU; menuIndex=0; SoundFX.play(SoundFX.click); break; }
+                if (soloTileRect(1).contains(p)){ openGarage(); break; }
+                if (soloTileRect(2).contains(p)){ showStoryCollection(); break; }
+                if (startRect().contains(p)){ startSelectedPlanet(); break; }
                 for (int i=0;i<MAX_LEVEL;i++){
-                    if (levelRect(i).contains(p)){
-                        if (i+1<=unlockedLevel) {
-                            mode = Mode.SOLO;
-                            updateTopPanelVisibility();
-                            startGame(i+1);
-                        } else SoundFX.play(SoundFX.wrong);
-                        break;
-                    }
+                    if (hubCardRect(i).contains(p)){ levelCursor=i+1; SoundFX.play(SoundFX.click); break; }
                 }
                 break;
             case PROFILE:
@@ -3198,6 +3241,10 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         levelCursor = unlockedLevel;
         starsCollected = crystalsCollected = starsReported = 0;
         bindStory();
+        // Every planet already passed must have its story fragment, even in older saves.
+        for (int i = 0; i < unlockedLevel - 1 && i < StoryPlanet.values().length; i++) {
+            storyProgress.restore(StoryPlanet.values()[i]);
+        }
         if (!account.hasSeenIntro()) playIntroduction();
     }
 

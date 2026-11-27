@@ -76,6 +76,15 @@ public class StoryProgress {
         return true;
     }
 
+    /** Records a fragment without NOVA's reaction. Used to repair older saves. */
+    public boolean restore(StoryPlanet planet) {
+        if (store == null || !store.add(planet.ordinal())) {
+            return false;
+        }
+        store.persist();
+        return true;
+    }
+
     /** The old single-file save written before story progress moved into accounts. */
     public static Path legacyFile() {
         return Paths.get(System.getProperty("user.home"), ".astranum_story");

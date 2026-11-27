@@ -21,15 +21,13 @@ public class StoryCollectionPanel extends JPanel {
     private static final Color TEXT = new Color(232, 241, 255);
     private static final Color CARD = new Color(8, 24, 65, 238);
     private static final int[][] SLOT_POSITIONS = {
-        {35, 327}, {170, 327}, {305, 327}, {440, 327},
-        {35, 414}, {170, 414}, {305, 414}, {440, 414}
+        {35, 122}, {170, 122}, {305, 122}, {440, 122},
+        {35, 209}, {170, 209}, {305, 209}, {440, 209}
     };
 
     private final StoryProgress progress;
     private StoryPlanet selected = StoryPlanet.MERCURY;
     private Runnable onBack = () -> { };
-    private Runnable onPlanetSelection = () -> { };
-    private Runnable onGarage = () -> { };
 
     public StoryCollectionPanel(StoryProgress progress) {
         this.progress = progress;
@@ -53,14 +51,6 @@ public class StoryCollectionPanel extends JPanel {
         this.onBack = onBack == null ? () -> { } : onBack;
     }
 
-    public void setOnPlanetSelection(Runnable onPlanetSelection) {
-        this.onPlanetSelection = onPlanetSelection == null ? () -> { } : onPlanetSelection;
-    }
-
-    public void setOnGarage(Runnable onGarage) {
-        this.onGarage = onGarage == null ? () -> { } : onGarage;
-    }
-
     private void selectPlanet(StoryPlanet planet) {
         selected = planet;
         refresh();
@@ -71,13 +61,8 @@ public class StoryCollectionPanel extends JPanel {
     }
 
     private void handleClick(int x, int y) {
-        if (y >= 270 && y <= 318 && x >= 18 && x <= 76) {
+        if (x >= 18 && x <= 118 && y >= 14 && y <= 54) {
             onBack.run();
-            return;
-        }
-        if (y >= 68 && y <= 158) {
-            if (x >= 25 && x < 385) onPlanetSelection.run();
-            else if (x >= 390 && x < 750) onGarage.run();
             return;
         }
         for (int i = 0; i < SLOT_POSITIONS.length; i++) {
@@ -91,8 +76,7 @@ public class StoryCollectionPanel extends JPanel {
     }
 
     private Cursor cursorAt(int x, int y) {
-        if ((y >= 270 && y <= 318 && x >= 18 && x <= 76)
-                || (y >= 68 && y <= 158 && x < 750)) {
+        if (x >= 18 && x <= 118 && y >= 14 && y <= 54) {
             return Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
         }
         for (int[] pos : SLOT_POSITIONS) {
@@ -111,10 +95,9 @@ public class StoryCollectionPanel extends JPanel {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
         drawBackdrop(g);
-        drawSoloCards(g);
-        drawCompanionPrompt(g);
+        drawHeader(g);
         drawCollection(g);
-        drawJourneyEnding(g);
+        drawNovaBar(g);
         g.dispose();
     }
 
@@ -133,50 +116,6 @@ public class StoryCollectionPanel extends JPanel {
         g.drawLine(18, 54, getWidth() - 18, 54);
     }
 
-    private void drawSoloCards(Graphics2D g) {
-        g.setFont(new Font("Arial", Font.BOLD, 18));
-        drawCentered(g, "SOLO MODE", getWidth() / 2, 36);
-        drawMenuCard(g, 26, 68, 350, 90, "PLANET SELECTION", "(8 PLANETS)", 0, false);
-        drawMenuCard(g, 392, 68, 350, 90, "SPACESHIP GARAGE", "(UPGRADES)", 1, false);
-        drawMenuCard(g, 758, 68, 316, 90, "STORY COLLECTION", "(MEMORY FRAGMENTS)", 2, true);
-    }
-
-    private void drawMenuCard(Graphics2D g, int x, int y, int w, int h,
-                              String title, String subtitle, int icon, boolean selectedCard) {
-        g.setPaint(new GradientPaint(x, y, selectedCard ? new Color(66, 54, 27) : new Color(12, 35, 84),
-                x, y + h, new Color(5, 15, 48)));
-        g.fillRoundRect(x, y, w, h, 22, 22);
-        g.setStroke(new BasicStroke(selectedCard ? 3f : 2f));
-        g.setColor(selectedCard ? GOLD : new Color(45, 154, 235));
-        g.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 22, 22);
-
-        int cx = x + 47;
-        int cy = y + h / 2;
-        if (icon == 0) drawPlanetIcon(g, cx, cy);
-        else if (icon == 1) drawShipIcon(g, cx, cy);
-        else drawPuzzlePiece(g, cx, cy - 3, 40, 36, GOLD);
-
-        g.setFont(new Font("Arial", Font.BOLD, 15));
-        g.setColor(TEXT);
-        g.drawString(title, x + 84, y + 40);
-        g.setFont(new Font("Arial", Font.PLAIN, 12));
-        g.setColor(new Color(195, 220, 255));
-        g.drawString(subtitle, x + 84, y + 61);
-    }
-
-    private void drawCompanionPrompt(Graphics2D g) {
-        drawAstronaut(g, 30, 165, 0.83, progress.isComplete());
-        panel(g, 145, 169, 930, 78, new Color(5, 18, 54, 235), CYAN);
-        g.setFont(new Font("Arial", Font.BOLD, 16));
-        g.setColor(GOLD);
-        g.drawString("ASTRONAUT", 168, 193);
-        g.setFont(new Font("Arial", Font.BOLD, 15));
-        g.setColor(TEXT);
-        drawWrapped(g, objectiveText(progress), 168, 216, 864, 20, 2);
-        g.setColor(CYAN);
-        g.fillPolygon(new int[]{1040, 1050, 1060}, new int[]{220, 230, 220}, 3);
-    }
-
     /** What the companion says right now: the next planet to explore, or the ending once all 8 are recovered. */
     public static String objectiveText(StoryProgress progress) {
         StoryPlanet next = progress.nextObjective();
@@ -186,23 +125,45 @@ public class StoryCollectionPanel extends JPanel {
         return "Next objective: explore " + next.displayName() + ". Each memory brings us closer to the truth about our mission.";
     }
 
+    private void drawHeader(Graphics2D g) {
+        g.setColor(CARD);
+        g.fillRoundRect(18, 14, 100, 40, 12, 12);
+        g.setStroke(new BasicStroke(2f));
+        g.setColor(CYAN);
+        g.drawRoundRect(18, 14, 100, 40, 12, 12);
+        g.setFont(new Font("Arial", Font.BOLD, 15));
+        g.setColor(TEXT);
+        drawCentered(g, "BACK", 68, 40);
+        g.setFont(new Font("Arial", Font.BOLD, 24));
+        drawCentered(g, "STORY COLLECTION", 550, 44);
+    }
+
+    /** One guide for the whole screen: NOVA names the next objective, or the ending once all eight are recovered. */
+    private void drawNovaBar(Graphics2D g) {
+        panel(g, 18, 418, 1064, 150, new Color(10, 14, 53, 242), new Color(84, 83, 211));
+        drawAstronaut(g, 34, 432, 0.9, progress.isComplete());
+        g.setFont(new Font("Arial", Font.BOLD, 16));
+        g.setColor(GOLD);
+        g.drawString("NOVA", 210, 452);
+        g.setFont(new Font("Arial", Font.PLAIN, 16));
+        g.setColor(TEXT);
+        drawWrapped(g, objectiveText(progress), 210, 484, 840, 26, 3);
+    }
+
     private void drawCollection(Graphics2D g) {
-        panel(g, 18, 258, 1064, 246, new Color(4, 12, 39, 242), new Color(25, 137, 226));
+        panel(g, 18, 70, 1064, 330, new Color(4, 12, 39, 242), new Color(25, 137, 226));
         g.setColor(CYAN);
         g.setStroke(new BasicStroke(3f));
-        g.drawRoundRect(19, 259, 1062, 244, 22, 22);
+        g.drawRoundRect(19, 71, 1062, 328, 22, 22);
 
-        g.setFont(new Font("Arial", Font.BOLD, 22));
-        g.setColor(TEXT);
-        drawCentered(g, "STORY COLLECTION", 550, 291);
         g.setFont(new Font("Arial", Font.BOLD, 15));
         g.setColor(GOLD);
-        g.drawString("COLLECTION PROGRESS: " + progress.count() + " / " + StoryPlanet.values().length, 692, 291);
+        g.drawString("COLLECTION PROGRESS: " + progress.count() + " / " + StoryPlanet.values().length, 35, 100);
 
         g.setColor(new Color(8, 32, 78));
-        g.fillRoundRect(25, 302, 550, 188, 16, 16);
+        g.fillRoundRect(25, 112, 550, 196, 16, 16);
         g.setColor(new Color(25, 90, 160));
-        g.drawRoundRect(25, 302, 550, 188, 16, 16);
+        g.drawRoundRect(25, 112, 550, 196, 16, 16);
 
         for (StoryPlanet planet : StoryPlanet.values()) {
             drawSlot(g, planet);
@@ -238,7 +199,7 @@ public class StoryCollectionPanel extends JPanel {
     }
 
     private void drawMemoryPreview(Graphics2D g) {
-        int x = 592, y = 302, w = 472, h = 188;
+        int x = 592, y = 112, w = 472, h = 188;
         g.setColor(new Color(5, 15, 48, 245));
         g.fillRoundRect(x, y, w, h, 16, 16);
         g.setStroke(new BasicStroke(2f));
@@ -281,33 +242,6 @@ public class StoryCollectionPanel extends JPanel {
             g.setColor(TEXT);
             drawCentered(g, "A distant memory...", x + w / 2, y + 132);
             drawCentered(g, "Something important awaits.", x + w / 2, y + 153);
-        }
-    }
-
-    private void drawJourneyEnding(Graphics2D g) {
-        panel(g, 18, 512, 1064, 126, new Color(10, 14, 53, 242), new Color(84, 83, 211));
-        g.setPaint(new GradientPaint(20, 514, new Color(61, 43, 141, 170),
-                1080, 638, new Color(12, 24, 83, 220)));
-        g.fillRoundRect(20, 514, 1060, 122, 18, 18);
-        g.setColor(new Color(86, 82, 200, 190));
-        g.drawRoundRect(20, 514, 1060, 122, 18, 18);
-
-        drawAstronaut(g, 45, 520, 0.95, progress.isComplete());
-        g.setFont(new Font("Arial", Font.BOLD, 16));
-        g.setColor(GOLD);
-        g.drawString("ASTRONAUT", 206, 542);
-        g.setFont(new Font("Arial", Font.PLAIN, 15));
-        g.setColor(TEXT);
-        if (progress.isComplete()) {
-            g.drawString("We did it... All 8 memories are back. Now I remember...", 206, 566);
-            g.drawString("I'm not alone. You were with me all along.", 206, 588);
-            g.drawString("Together, we'll find our way home.", 206, 610);
-            g.setFont(new Font("Arial", Font.BOLD | Font.ITALIC, 16));
-            g.setColor(GOLD);
-            g.drawString("Thank you, fellow explorer!", 720, 611);
-        } else {
-            g.drawString("Each planet brings another piece of the mission back.", 206, 570);
-            g.drawString("Keep exploring. The full story is still waiting for us.", 206, 594);
         }
     }
 

@@ -123,13 +123,9 @@ public class AccountManagerTest {
             game.state = ASTRANUM.State.MENU;
 
             clickMenu(game, 0);
-            check("Play - Solo opens its submenu", game.state == ASTRANUM.State.SOLO_MENU);
-            clickSoloOption(game, 0);
-            check("start adventure opens the planet picker", game.state == ASTRANUM.State.SOLO_LEVELS);
+            check("Play - Solo opens the planet hub", game.state == ASTRANUM.State.SOLO_LEVELS);
             press(game, java.awt.event.KeyEvent.VK_ESCAPE);
-            check("planet picker returns to Solo options", game.state == ASTRANUM.State.SOLO_MENU);
-            press(game, java.awt.event.KeyEvent.VK_ESCAPE);
-            check("Solo options return to the main menu", game.state == ASTRANUM.State.MENU);
+            check("planet hub returns to the main menu", game.state == ASTRANUM.State.MENU);
 
             clickMenu(game, 1);
             check("co-op and versus opens the mode screen", game.state == ASTRANUM.State.MODE_SELECT);
@@ -152,13 +148,13 @@ public class AccountManagerTest {
             check("account menu opens account options", game.state == ASTRANUM.State.ACCOUNT);
             press(game, java.awt.event.KeyEvent.VK_ESCAPE);
             clickMenu(game, 0);
-            clickSoloOption(game, 1);
+            clickSoloTile(game, 1);
             check("Solo submenu opens the garage", game.state == ASTRANUM.State.GARAGE
                 && game.garagePanel.isVisible()
                 && javax.swing.JLayeredPane.getLayer(game.garagePanel) == javax.swing.JLayeredPane.POPUP_LAYER
                 && layers.getPosition(game.garagePanel) == 0);
             press(game, java.awt.event.KeyEvent.VK_ESCAPE);
-            check("garage returns to Solo options", game.state == ASTRANUM.State.SOLO_MENU
+            check("garage returns to the planet hub", game.state == ASTRANUM.State.SOLO_LEVELS
                 && !game.garagePanel.isVisible());
             press(game, java.awt.event.KeyEvent.VK_ESCAPE);
             clickMenu(game, 3);
@@ -260,8 +256,8 @@ public class AccountManagerTest {
             System.currentTimeMillis(), 0, r.x+r.width/2, r.y+r.height/2, 1, false));
     }
 
-    static void clickSoloOption(ASTRANUM game, int index) {
-        java.awt.Rectangle r = game.soloOptionRect(index);
+    static void clickSoloTile(ASTRANUM game, int index) {
+        java.awt.Rectangle r = game.soloTileRect(index);
         game.mousePressed(new java.awt.event.MouseEvent(game, java.awt.event.MouseEvent.MOUSE_PRESSED,
             System.currentTimeMillis(), 0, r.x+r.width/2, r.y+r.height/2, 1, false));
     }

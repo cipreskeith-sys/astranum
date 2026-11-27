@@ -20,14 +20,12 @@ public class StoryCollectionPanelTest {
         final int[] backCalls = {0};
         panel.setOnBack(() -> backCalls[0]++);
         panel.dispatchEvent(new MouseEvent(panel, MouseEvent.MOUSE_PRESSED,
-                System.currentTimeMillis(), 0, 30, 280, 1, false));
-        check(backCalls[0] == 1, "story screen back control is clickable");
+                System.currentTimeMillis(), 0, 50, 30, 1, false));
+        check(backCalls[0] == 1, "BACK returns to the Solo menu");
 
-        final int[] planetCalls = {0};
-        panel.setOnPlanetSelection(() -> planetCalls[0]++);
         panel.dispatchEvent(new MouseEvent(panel, MouseEvent.MOUSE_PRESSED,
-                System.currentTimeMillis(), 0, 100, 100, 1, false));
-        check(planetCalls[0] == 1, "planet selection shortcut remains available");
+                System.currentTimeMillis(), 0, 550, 44, 1, false));
+        check(backCalls[0] == 1, "the title does nothing: no duplicate navigation on this screen");
 
         System.out.println(passed + " story collection tests passed");
     }
