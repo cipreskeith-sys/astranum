@@ -9,21 +9,29 @@ import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.Path2D;
+import java.awt.geom.Area;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.util.Locale;
 
-/** Full-screen Solo Mode story view: companion, collectible fragments, and memories. */
+/** Full-screen Solo Mode story view: one eight-piece puzzle, a memory panel, and the companion. */
 public class StoryCollectionPanel extends JPanel {
     private static final Color CYAN = new Color(65, 205, 255);
     private static final Color GOLD = new Color(255, 211, 55);
     private static final Color TEXT = new Color(232, 241, 255);
     private static final Color CARD = new Color(8, 24, 65, 238);
-    private static final int[][] SLOT_POSITIONS = {
-        {35, 122}, {170, 122}, {305, 122}, {440, 122},
-        {35, 209}, {170, 209}, {305, 209}, {440, 209}
-    };
+
+    // Puzzle: 4 columns x 2 rows of pieces with a small gap between them.
+    private static final int PUZZLE_X = 35, PUZZLE_Y = 134;
+    private static final int PIECE_W = 140, PIECE_H = 128, KNOB = 11;
+    // Memory panel on the right.
+    private static final Rectangle DETAIL = new Rectangle(612, 134, 452, 256);
 
     private final StoryProgress progress;
     private StoryPlanet selected = StoryPlanet.MERCURY;
@@ -60,15 +68,21 @@ public class StoryCollectionPanel extends JPanel {
         repaint();
     }
 
+    private static Rectangle pieceRect(int i) {
+        return new Rectangle(PUZZLE_X + (i % 4) * PIECE_W, PUZZLE_Y + (i / 4) * PIECE_H, PIECE_W, PIECE_H);
+    }
+
+    private static boolean inBack(int x, int y) {
+        return x >= 18 && x <= 118 && y >= 14 && y <= 54;
+    }
+
     private void handleClick(int x, int y) {
-        if (x >= 18 && x <= 118 && y >= 14 && y <= 54) {
+        if (inBack(x, y)) {
             onBack.run();
             return;
         }
-        for (int i = 0; i < SLOT_POSITIONS.length; i++) {
-            int sx = SLOT_POSITIONS[i][0];
-            int sy = SLOT_POSITIONS[i][1];
-            if (x >= sx && x <= sx + 124 && y >= sy && y <= sy + 78) {
+        for (int i = 0; i < StoryPlanet.values().length; i++) {
+            if (pieceRect(i).contains(x, y)) {
                 selectPlanet(StoryPlanet.values()[i]);
                 return;
             }
@@ -76,13 +90,9 @@ public class StoryCollectionPanel extends JPanel {
     }
 
     private Cursor cursorAt(int x, int y) {
-        if (x >= 18 && x <= 118 && y >= 14 && y <= 54) {
-            return Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
-        }
-        for (int[] pos : SLOT_POSITIONS) {
-            if (x >= pos[0] && x <= pos[0] + 124 && y >= pos[1] && y <= pos[1] + 78) {
-                return Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
-            }
+        if (inBack(x, y)) return Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
+        for (int i = 0; i < StoryPlanet.values().length; i++) {
+            if (pieceRect(i).contains(x, y)) return Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
         }
         return Cursor.getDefaultCursor();
     }
@@ -152,147 +162,161 @@ public class StoryCollectionPanel extends JPanel {
 
     private void drawCollection(Graphics2D g) {
         panel(g, 18, 70, 1064, 330, new Color(4, 12, 39, 242), new Color(25, 137, 226));
-        g.setColor(CYAN);
-        g.setStroke(new BasicStroke(3f));
-        g.drawRoundRect(19, 71, 1062, 328, 22, 22);
 
+        int total = StoryPlanet.values().length;
+        int count = progress.count();
         g.setFont(new Font("Arial", Font.BOLD, 15));
         g.setColor(GOLD);
-        g.drawString("COLLECTION PROGRESS: " + progress.count() + " / " + StoryPlanet.values().length, 35, 100);
+        g.drawString("COLLECTION PROGRESS: " + count + " / " + total, 35, 98);
 
-        g.setColor(new Color(8, 32, 78));
-        g.fillRoundRect(25, 112, 550, 196, 16, 16);
-        g.setColor(new Color(25, 90, 160));
-        g.drawRoundRect(25, 112, 550, 196, 16, 16);
-
-        for (StoryPlanet planet : StoryPlanet.values()) {
-            drawSlot(g, planet);
+        // Progress bar with a percentage badge on the right.
+        int barX = 35, barY = 108, barW = 930, barH = 14;
+        g.setColor(new Color(10, 34, 80));
+        g.fillRoundRect(barX, barY, barW, barH, 14, 14);
+        int fill = (int) Math.round(barW * count / (double) total);
+        if (fill > 0) {
+            g.setPaint(new GradientPaint(barX, 0, new Color(0, 190, 255), barX + barW, 0, GOLD));
+            g.fillRoundRect(barX, barY, Math.max(fill, barH), barH, 14, 14);
         }
-        drawMemoryPreview(g);
+        g.setStroke(new BasicStroke(1.5f));
+        g.setColor(new Color(60, 150, 230));
+        g.drawRoundRect(barX, barY, barW, barH, 14, 14);
+        g.setColor(new Color(8, 24, 65));
+        g.fillRoundRect(980, 102, 84, 26, 14, 14);
+        g.setColor(CYAN);
+        g.drawRoundRect(980, 102, 84, 26, 14, 14);
+        g.setFont(new Font("Arial", Font.BOLD, 14));
+        g.setColor(TEXT);
+        drawCentered(g, String.format(Locale.ROOT, "%.1f%%", count * 100.0 / total), 1022, 121);
+
+        // Draw the selected piece last so its outline is never covered.
+        for (StoryPlanet planet : StoryPlanet.values()) {
+            if (planet != selected) drawPiece(g, planet);
+        }
+        drawPiece(g, selected);
+        drawDetail(g);
     }
 
-    private void drawSlot(Graphics2D g, StoryPlanet planet) {
-        int x = SLOT_POSITIONS[planet.ordinal()][0];
-        int y = SLOT_POSITIONS[planet.ordinal()][1];
+    /**
+     * The jigsaw outline of a piece. It owns a knob on its right and bottom edges and has a matching
+     * notch cut out on its left and top edges, so the eight pieces tile into one picture.
+     */
+    private Shape pieceShape(int i) {
+        Rectangle r = pieceRect(i);
+        int kr = KNOB;
+        Area shape = new Area(new Rectangle(r.x, r.y, r.width, r.height));
+        if (i % 4 != 3) shape.add(new Area(new Ellipse2D.Float(r.x + r.width - kr, r.y + r.height / 2f - kr, kr * 2, kr * 2)));
+        if (i < 4) shape.add(new Area(new Ellipse2D.Float(r.x + r.width / 2f - kr, r.y + r.height - kr, kr * 2, kr * 2)));
+        if (i % 4 != 0) shape.subtract(new Area(new Ellipse2D.Float(r.x - kr, r.y + r.height / 2f - kr, kr * 2, kr * 2)));
+        if (i >= 4) shape.subtract(new Area(new Ellipse2D.Float(r.x + r.width / 2f - kr, r.y - kr, kr * 2, kr * 2)));
+        return shape;
+    }
+
+    private void drawPiece(Graphics2D g, StoryPlanet planet) {
+        int i = planet.ordinal();
+        Rectangle r = pieceRect(i);
         boolean collected = progress.isCollected(planet);
         boolean chosen = planet == selected;
+        Shape shape = pieceShape(i);
 
-        g.setColor(new Color(8, 18, 50, 245));
-        g.fillRoundRect(x, y, 124, 78, 13, 13);
-        g.setStroke(new BasicStroke(chosen ? 3f : 1.5f));
-        g.setColor(chosen ? CYAN : collected ? GOLD : new Color(88, 98, 128));
-        g.drawRoundRect(x + 1, y + 1, 122, 76, 13, 13);
-
-        g.setFont(new Font("Arial", Font.BOLD, 12));
-        g.setColor(collected ? GOLD : new Color(190, 207, 235));
-        drawCentered(g, planet.displayName().toUpperCase(), x + 62, y + 17);
-        if (collected) {
-            for (int i = 3; i >= 1; i--) {
-                g.setColor(new Color(255, 204, 40, 22));
-                g.fillOval(x + 47 - i * 4, y + 24 - i * 4, 34 + i * 8, 34 + i * 8);
-            }
-            drawPuzzlePiece(g, x + 62, y + 45, 40, 32, GOLD);
+        BufferedImage whole = collected ? StoryArt.puzzle() : null;
+        BufferedImage art = collected && whole == null ? StoryArt.image(planet) : null;
+        boolean pictured = whole != null || art != null;
+        Shape oldClip = g.getClip();
+        g.clip(shape);
+        if (whole != null) {
+            // One big picture: every piece shows its own part of it.
+            drawCover(g, whole, PUZZLE_X, PUZZLE_Y, PIECE_W * 4, PIECE_H * 2);
+        } else if (art != null) {
+            drawCover(g, art, r.x, r.y, r.width, r.height);
         } else {
-            drawPuzzlePiece(g, x + 62, y + 45, 40, 32, new Color(76, 81, 103));
-            drawLock(g, x + 62, y + 46);
+            g.setPaint(new GradientPaint(r.x, r.y, new Color(14, 24, 60), r.x, r.y + r.height, new Color(6, 10, 30)));
+            g.fillRect(r.x - KNOB, r.y - KNOB, r.width + KNOB * 2, r.height + KNOB * 2);
+            if (collected) {
+                g.setColor(new Color(255, 204, 40, 60));
+                g.fillOval(r.x + r.width / 2 - 34, r.y + r.height / 2 - 34, 68, 68);
+            } else {
+                drawLock(g, r.x + r.width / 2, r.y + r.height / 2 - 14);
+            }
         }
+        if (pictured) {
+            g.setPaint(new GradientPaint(0, r.y + r.height - 30, new Color(0, 0, 0, 0),
+                    0, r.y + r.height, new Color(0, 0, 0, 170)));
+            g.fillRect(r.x, r.y + r.height - 30, r.width, 30);
+        }
+        g.setClip(oldClip);
+
+        g.setStroke(new BasicStroke(chosen ? 3.5f : 1.6f));
+        g.setColor(chosen ? CYAN : collected ? new Color(190, 225, 255, 170) : new Color(88, 98, 128));
+        g.draw(shape);
+
+        g.setFont(new Font("Arial", Font.BOLD, 13));
+        g.setColor(collected ? GOLD : new Color(170, 185, 215));
+        drawCentered(g, planet.displayName().toUpperCase(), r.x + r.width / 2, r.y + r.height - (pictured ? 10 : 18));
     }
 
-    private void drawMemoryPreview(Graphics2D g) {
-        int x = 592, y = 112, w = 472, h = 188;
-        g.setColor(new Color(5, 15, 48, 245));
-        g.fillRoundRect(x, y, w, h, 16, 16);
-        g.setStroke(new BasicStroke(2f));
-        g.setColor(new Color(72, 162, 245));
-        g.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 16, 16);
+    private void drawDetail(Graphics2D g) {
+        Rectangle d = DETAIL;
+        boolean collected = progress.isCollected(selected);
+        panel(g, d.x, d.y, d.width, d.height, new Color(5, 15, 48, 245), new Color(72, 162, 245));
 
-        java.awt.image.BufferedImage art = progress.isCollected(selected) ? StoryArt.image(selected) : null;
+        g.setFont(new Font("Arial", Font.BOLD, 20));
+        g.setColor(GOLD);
+        drawCentered(g, selected.displayName().toUpperCase(), d.x + d.width / 2, d.y + 30);
+
+        int ax = d.x + 14, ay = d.y + 42, aw = d.width - 28, ah = 100;
+        Shape oldClip = g.getClip();
+        g.clip(new RoundRectangle2D.Float(ax, ay, aw, ah, 12, 12));
+        BufferedImage art = collected ? StoryArt.image(selected) : null;
         if (art != null) {
-            java.awt.Shape oldClip = g.getClip();
-            g.clip(new java.awt.geom.RoundRectangle2D.Float(x + 12, y + 12, w - 24, 94, 12, 12));
-            int artW = w - 24;
-            int artH = (int) Math.round(artW * art.getHeight() / (double) art.getWidth());
-            g.drawImage(art, x + 12, y - 5, artW, artH, null);
-            g.setClip(oldClip);
+            drawCover(g, art, ax, ay, aw, ah);
         } else {
-        g.setPaint(new GradientPaint(x, y, new Color(37, 28, 121), x + w, y + 104, new Color(142, 49, 185)));
-        g.fillRoundRect(x + 12, y + 12, w - 24, 94, 12, 12);
-        g.setColor(new Color(78, 193, 255, 160));
-        g.fillOval(x + 36, y + 30, 72, 72);
-        g.setColor(new Color(255, 189, 71, 220));
-        g.fillOval(x + w - 126, y + 42, 59, 59);
-        for (int i = 0; i < 22; i++) {
-            int sx = x + 20 + (i * 67) % (w - 40);
-            int sy = y + 17 + (i * 29) % 75;
-            g.setColor(new Color(235, 245, 255, 150));
-            g.fillOval(sx, sy, 2, 2);
+            g.setPaint(new GradientPaint(ax, ay, new Color(37, 28, 121), ax + aw, ay + ah, new Color(142, 49, 185)));
+            g.fillRect(ax, ay, aw, ah);
+            if (!collected) {
+                g.setColor(new Color(0, 0, 0, 120));
+                g.fillRect(ax, ay, aw, ah);
+                drawLock(g, ax + aw / 2, ay + ah / 2 - 8);
+            }
         }
-        }
-        drawAstronaut(g, x + 195, y + 38, 0.43, progress.isComplete());
+        g.setClip(oldClip);
+        g.setStroke(new BasicStroke(1.5f));
+        g.setColor(new Color(72, 162, 245));
+        g.drawRoundRect(ax, ay, aw, ah, 12, 12);
 
-        if (progress.isCollected(selected)) {
-            g.setFont(new Font("Arial", Font.BOLD, 13));
+        if (collected) {
+            g.setFont(new Font("Arial", Font.BOLD, 14));
             g.setColor(GOLD);
-            g.drawString(selected.displayName() + " - " + selected.theme(), x + 16, y + 127);
-            g.setFont(new Font("Arial", Font.ITALIC, 12));
-            g.setColor(TEXT);
-            drawWrapped(g, selected.memory(), x + 16, y + 148, w - 32, 15, 2);
-        } else {
+            g.drawString("Memory Fragment - " + selected.theme(), d.x + 16, d.y + 166);
             g.setFont(new Font("Arial", Font.ITALIC, 13));
             g.setColor(TEXT);
-            drawCentered(g, "A distant memory...", x + w / 2, y + 132);
-            drawCentered(g, "Something important awaits.", x + w / 2, y + 153);
+            drawWrapped(g, selected.memory(), d.x + 16, d.y + 190, d.width - 32, 17, 4);
+        } else {
+            g.setFont(new Font("Arial", Font.BOLD, 14));
+            g.setColor(new Color(190, 207, 235));
+            g.drawString("???", d.x + 16, d.y + 166);
+            g.setFont(new Font("Arial", Font.ITALIC, 13));
+            g.setColor(TEXT);
+            drawWrapped(g, "A distant memory. Complete the mission on " + selected.displayName()
+                    + " to recover this piece.", d.x + 16, d.y + 190, d.width - 32, 17, 3);
         }
     }
 
-    private void drawPlanetIcon(Graphics2D g, int cx, int cy) {
-        g.setPaint(new GradientPaint(cx - 18, cy - 18, new Color(80, 233, 255),
-                cx + 18, cy + 18, new Color(35, 84, 225)));
-        g.fillOval(cx - 20, cy - 20, 40, 40);
-        g.setColor(new Color(86, 220, 145));
-        g.fillOval(cx - 10, cy - 10, 12, 8);
-        g.fillOval(cx + 2, cy + 1, 11, 10);
-        g.setColor(new Color(230, 245, 255, 190));
-        g.drawOval(cx - 20, cy - 20, 40, 40);
-    }
-
-    private void drawShipIcon(Graphics2D g, int cx, int cy) {
-        g.setColor(new Color(0, 195, 255, 100));
-        g.fillOval(cx - 25, cy - 13, 49, 26);
-        g.setPaint(new GradientPaint(cx - 15, cy - 16, Color.WHITE, cx + 18, cy + 15, new Color(57, 134, 255)));
-        g.fillPolygon(new int[]{cx - 23, cx + 22, cx + 7, cx - 8, cx - 26},
-                new int[]{cy, cy - 4, cy + 7, cy + 14, cy + 8}, 5);
-        g.setColor(new Color(42, 189, 255));
-        g.fillOval(cx - 1, cy - 8, 13, 8);
-    }
-
-    private void drawPuzzlePiece(Graphics2D g, int cx, int cy, int w, int h, Color color) {
-        int x = cx - w / 2;
-        int y = cy - h / 2;
-        Path2D.Double piece = new Path2D.Double();
-        piece.moveTo(x, y + h / 4.0);
-        piece.lineTo(x + w * .34, y + h / 4.0);
-        piece.curveTo(x + w * .25, y - h * .08, x + w * .75, y - h * .08, x + w * .66, y + h / 4.0);
-        piece.lineTo(x + w, y + h / 4.0);
-        piece.lineTo(x + w, y + h * .60);
-        piece.curveTo(x + w * 1.25, y + h * .52, x + w * 1.25, y + h * .98, x + w, y + h * .90);
-        piece.lineTo(x + w, y + h);
-        piece.lineTo(x, y + h);
-        piece.closePath();
-        g.setColor(color);
-        g.fill(piece);
-        g.setColor(new Color(255, 255, 255, 185));
-        g.setStroke(new BasicStroke(1.5f));
-        g.draw(piece);
+    /** Draws an image scaled to fill the box, cropping the overflow evenly (caller sets the clip). */
+    private void drawCover(Graphics2D g, BufferedImage img, int x, int y, int w, int h) {
+        double scale = Math.max(w / (double) img.getWidth(), h / (double) img.getHeight());
+        int dw = (int) Math.ceil(img.getWidth() * scale);
+        int dh = (int) Math.ceil(img.getHeight() * scale);
+        g.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh, null);
     }
 
     private void drawLock(Graphics2D g, int cx, int cy) {
         g.setColor(new Color(13, 20, 42, 220));
-        g.fillRoundRect(cx - 10, cy - 1, 20, 15, 4, 4);
+        g.fillRoundRect(cx - 13, cy - 1, 26, 20, 5, 5);
         g.setColor(new Color(188, 201, 223));
-        g.setStroke(new BasicStroke(2.5f));
-        g.drawArc(cx - 6, cy - 10, 12, 17, 0, 180);
-        g.fillOval(cx - 1, cy + 4, 3, 3);
+        g.setStroke(new BasicStroke(3f));
+        g.drawArc(cx - 8, cy - 13, 16, 22, 0, 180);
+        g.fillOval(cx - 2, cy + 5, 4, 4);
     }
 
     private void drawAstronaut(Graphics2D g, int x, int y, double scale, boolean happy) {
