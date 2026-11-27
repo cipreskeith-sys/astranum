@@ -245,6 +245,15 @@ public class StoryCollectionPanel extends JPanel {
         g.setColor(new Color(72, 162, 245));
         g.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 16, 16);
 
+        java.awt.image.BufferedImage art = progress.isCollected(selected) ? StoryArt.image(selected) : null;
+        if (art != null) {
+            java.awt.Shape oldClip = g.getClip();
+            g.clip(new java.awt.geom.RoundRectangle2D.Float(x + 12, y + 12, w - 24, 94, 12, 12));
+            int artW = w - 24;
+            int artH = (int) Math.round(artW * art.getHeight() / (double) art.getWidth());
+            g.drawImage(art, x + 12, y - 5, artW, artH, null);
+            g.setClip(oldClip);
+        } else {
         g.setPaint(new GradientPaint(x, y, new Color(37, 28, 121), x + w, y + 104, new Color(142, 49, 185)));
         g.fillRoundRect(x + 12, y + 12, w - 24, 94, 12, 12);
         g.setColor(new Color(78, 193, 255, 160));
@@ -256,6 +265,7 @@ public class StoryCollectionPanel extends JPanel {
             int sy = y + 17 + (i * 29) % 75;
             g.setColor(new Color(235, 245, 255, 150));
             g.fillOval(sx, sy, 2, 2);
+        }
         }
         drawAstronaut(g, x + 195, y + 38, 0.43, progress.isComplete());
 

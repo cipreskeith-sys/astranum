@@ -148,7 +148,7 @@ public class AccountManager {
                 lines.add(String.join("|", enc(a.getUsername()), enc(a.getDisplayName()), a.getSalt(), a.getPasswordHash(),
                         "" + a.getSuitRGB(), "" + a.getVisorRGB(), "" + a.getHighScore(), "" + a.getUnlockedLevel(),
                         "" + a.getGamesPlayed(), "" + a.getTotalStars(), "" + a.getCreatedAt(), "" + a.getLastLogin(),
-                        "credits=" + a.getCoins(), "story=" + a.getStoryMask()));
+                        "credits=" + a.getCoins(), "story=" + a.getStoryMask(), "intro=" + (a.hasSeenIntro() ? 1 : 0)));
             }
             if (legacyStoryClaimed) lines.add(LEGACY_CLAIM_MARK);
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
@@ -174,6 +174,7 @@ public class AccountManager {
                     a.restoreStats(Integer.parseInt(p[4]), Integer.parseInt(p[5]), Integer.parseInt(p[6]),
                             Integer.parseInt(p[7]), Integer.parseInt(p[8]), Integer.parseInt(p[9]),
                             Long.parseLong(p[10]), Long.parseLong(p[11]), storedCoins(p), storedStory(p));
+                    a.restoreIntro(storedIntro(p));
                     accounts.put(a.getUsername().toLowerCase(), a);
                 } catch (NumberFormatException skip) { /* ignore corrupt line */ }
             }
@@ -194,6 +195,13 @@ public class AccountManager {
             }
         }
         return 0;
+    }
+
+    private static boolean storedIntro(String[] fields) {
+        for (int i = 12; i < fields.length; i++) {
+            if (fields[i].startsWith("intro=")) return fields[i].equals("intro=1");
+        }
+        return false;
     }
 
     private static int storedCoins(String[] fields) {

@@ -21,6 +21,7 @@ public class MercuryCompletionTest {
         try {
             game = new ASTRANUM(null);
             PlayerAccount pilot = game.accounts.register("mercury_pilot", "Mercury", "secret", "secret");
+            pilot.markIntroSeen();
             game.account = pilot;
             game.applyAccount();
             game.mode = ASTRANUM.Mode.SOLO;

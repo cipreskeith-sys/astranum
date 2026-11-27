@@ -111,6 +111,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     // Player 1 uses the equipped garage ship's tuning; Player 2 has no garage ship and keeps the standard values.
     ShipTuning tune1 = ShipTuning.STANDARD, tune2 = ShipTuning.STANDARD;
     int sh1Max = 600;
+    // Briefings: the planet we last briefed (so retries stay quiet) and one waiting for the dialogue to be free.
+    private int briefedLevel, pendingBriefing;
+    private boolean briefingActive;
     int sh2T=0, mg2T=0, sp2T=0, db2T=0;
 
     // ============ WORLD OBJECTS ============
@@ -204,11 +207,15 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         storyProgress.addListener(planet -> SwingUtilities.invokeLater(() ->
             astronautDialogue.play(NovaDialogue.forMemory(planet, storyProgress.count()),
                 choice -> {
-                    if (choice == 1) {
+                    // After the final memory the ending plays first; the archive is offered from there.
+                    if (choice == 1 && !storyProgress.isComplete()) {
                         showStoryCollection();
                     }
                 },
-                null)));
+                () -> {
+                    if (storyProgress.isComplete()) playFinalRevelation();
+                    else playPendingBriefing();
+                })));
         garagePanel = new SpaceshipGarage(new SpaceshipGarage.Host() {
             @Override public String getUsername() { return account != null ? account.getUsername() : "guest"; }
             @Override public boolean isGuest() { return account == null || !account.canSaveProgress(); }
@@ -378,6 +385,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     // FLOW
     // ============================================================
     void goMenu(){
+        // A mission briefing does not follow the pilot into the menu; it plays again on the next visit.
+        if (briefingActive) { astronautDialogue.dismiss(); briefingActive = false; briefedLevel = 0; pendingBriefing = 0; }
         if (garagePanel != null) garagePanel.setVisible(false);
         if (account == null){ goAuth(); return; }
         syncAccount();
@@ -449,6 +458,39 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         startLevel(fromLevel);
     }
 
+    /** Plays the story's ending once all eight memories are recovered. */
+    void playFinalRevelation(){
+        astronautDialogue.play(FinalRevelation.script(), choice -> {
+            if (choice == 1) showStoryCollection();
+        }, null);
+    }
+
+    /** NOVA's opening. The pilot hears it once; a guest hears it every session. */
+    void playIntroduction(){
+        astronautDialogue.play(NovaDialogue.introduction(), null, () -> {
+            if (account != null) { account.markIntroSeen(); accounts.save(); }
+            playPendingBriefing();
+        });
+    }
+
+    /** Gives the mission line for a planet that is the current objective and not yet recovered. */
+    void requestBriefing(int nl){
+        StoryPlanet planet = StoryPlanet.values()[nl-1];
+        if (nl == briefedLevel || storyProgress.isCollected(planet) || storyProgress.nextObjective() != planet) return;
+        briefedLevel = nl;
+        pendingBriefing = nl;
+        playPendingBriefing();
+    }
+
+    /** Plays a waiting briefing as soon as the dialogue box is free. */
+    void playPendingBriefing(){
+        if (pendingBriefing == 0 || astronautDialogue.isPlaying()) return;
+        StoryPlanet planet = StoryPlanet.values()[pendingBriefing-1];
+        pendingBriefing = 0;
+        briefingActive = true;
+        astronautDialogue.play(NovaDialogue.briefing(planet), null, () -> briefingActive = false);
+    }
+
     /** When a planet starts with a lost heart, Player 1 uses one repair kit from their garage to restore it. */
     void applyRepairKit(){
         if (account == null || lives >= 3) return;
@@ -484,6 +526,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         state = State.LEVEL_INTRO;
         message = ""; messageTimer = 0;
         applyRepairKit();
+        requestBriefing(nl);
         alienHint = "Level " + level + ": " + PLANETS[level-1] + " - " + TAGS[level-1];
         alienTimer = 220;
         updateTopPanelVisibility();
@@ -3155,6 +3198,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         levelCursor = unlockedLevel;
         starsCollected = crystalsCollected = starsReported = 0;
         bindStory();
+        if (!account.hasSeenIntro()) playIntroduction();
     }
 
     void authFail(String msg, int focus){

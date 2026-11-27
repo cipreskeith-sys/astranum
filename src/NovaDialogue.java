@@ -50,4 +50,33 @@ final class NovaDialogue {
                 "Our next destination is " + next.displayName() + ". Should we continue the journey?",
                 "Yes, keep exploring!", "Let me view the collection"));
     }
+
+    /** NOVA's first words after sign-in. Heard once per account. */
+    static List<Line> introduction() {
+        return List.of(
+            new Line(Expression.EXCITED,
+                "Captain? Oh, thank goodness. Your systems are finally waking up. I am NOVA, the ship AI of ASTRANUM-1."),
+            new Line(Expression.WORRIED,
+                "The ship is badly damaged, and you have lost your memory. I could only recover fragments of who you are."),
+            new Line(Expression.HAPPY,
+                "I believe your name is Eli Reyes, a Filipino astronaut. The rest of your past is scattered across the eight planets of this system."),
+            new Line(Expression.CONFUSED,
+                "Every memory we recover brings back a little more of you, and of this ship. Something called V.O.I.D. took our energy source, and it is still out there. Let's begin with Mercury, Captain."));
+    }
+
+    private static final String[] BRIEFINGS = {
+        "Mission: Mercury. The first fragment is somewhere on this world. Collect the stars, avoid the asteroids, and defeat the guardian to recover it.",
+        "Mission: Venus. This is where our original mission began. Reach the planet goal and defeat the guardian to recover the next memory.",
+        "Mission: Earth. This memory is the closest to home. Keep your shields up, and bring back that signal.",
+        "Mission: Mars. Be careful here. This is where the accident happened, and the hazards are worse than before.",
+        "Mission: Jupiter. The mysterious signal came from this system. Follow it, collect what you can, and defeat the guardian.",
+        "Mission: Saturn. Your crew was here. Search the ring shadow, and watch for the guardian.",
+        "Mission: Uranus. This is where our course was changed. Stay sharp, and defeat the guardian.",
+        "Mission: Neptune. The final memory is waiting, and everything we learned leads here. Finish it, Captain.",
+    };
+
+    /** A short mission line shown before a planet's first attempt. */
+    static List<Line> briefing(StoryPlanet planet) {
+        return List.of(new Line(Expression.CONFUSED, BRIEFINGS[planet.ordinal()]));
+    }
 }

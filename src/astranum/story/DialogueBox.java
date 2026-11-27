@@ -126,6 +126,11 @@ public class DialogueBox extends JPanel {
         }
     }
 
+    /** Closes the conversation at once. Runs the finished handler, as if it had reached the end. */
+    public void dismiss() {
+        if (isVisible()) finish();
+    }
+
     public boolean isPlaying() {
         return isVisible();
     }

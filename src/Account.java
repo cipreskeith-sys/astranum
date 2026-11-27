@@ -33,6 +33,7 @@ public abstract class Account {
     private long lastLogin;
     /** Bit i is set when memory fragment i (0 = Mercury ... 7 = Neptune) has been recovered. */
     private int storyMask;
+    private boolean introSeen;
     public static final int STORY_FRAGMENTS = 8;
 
     protected Account(String username, String displayName) {
@@ -62,6 +63,9 @@ public abstract class Account {
     public int getCoins()          { return coins; }
     public long getCreatedAt()     { return createdAt; }
     public int getStoryMask()      { return storyMask; }
+    public boolean hasSeenIntro()  { return introSeen; }
+    public void markIntroSeen()    { introSeen = true; }
+    void restoreIntro(boolean seen) { introSeen = seen; }
     public int storyCount()        { return Integer.bitCount(storyMask); }
     public boolean hasStoryFragment(int index) {
         return index >= 0 && index < STORY_FRAGMENTS && (storyMask & (1 << index)) != 0;
