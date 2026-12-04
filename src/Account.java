@@ -24,6 +24,7 @@ public abstract class Account {
     private String displayName;
     private int suitRGB = DEFAULT_SUIT;
     private int visorRGB = DEFAULT_VISOR;
+    private int avatar, frame, pilotTitle, theme;
     private int highScore;
     private int unlockedLevel = 1;
     private int gamesPlayed;
@@ -56,6 +57,10 @@ public abstract class Account {
     public String getDisplayName() { return displayName; }
     public int getSuitRGB()        { return suitRGB; }
     public int getVisorRGB()       { return visorRGB; }
+    public int getAvatar()         { return avatar; }
+    public int getFrame()          { return frame; }
+    public int getPilotTitle()     { return pilotTitle; }
+    public int getTheme()          { return theme; }
     public int getHighScore()      { return highScore; }
     public int getUnlockedLevel()  { return unlockedLevel; }
     public int getGamesPlayed()    { return gamesPlayed; }
@@ -82,6 +87,13 @@ public abstract class Account {
     }
     public void setSuitRGB(int rgb)  { this.suitRGB = rgb; }
     public void setVisorRGB(int rgb) { this.visorRGB = rgb; }
+    public void setAvatar(int value)     { avatar = PilotArt.clamp(value, PilotArt.AVATAR_COUNT); }
+    public void setFrame(int value)      { frame = PilotArt.clamp(value, PilotArt.FRAME_COUNT); }
+    public void setPilotTitle(int value) { pilotTitle = PilotArt.clamp(value, PilotArt.TITLE_COUNT); }
+    public void setTheme(int value)      { theme = PilotArt.clamp(value, PilotArt.THEME_COUNT); }
+    void restoreProfile(int avatar, int frame, int pilotTitle, int theme) {
+        setAvatar(avatar); setFrame(frame); setPilotTitle(pilotTitle); setTheme(theme);
+    }
     /** Only ever raises the best score. */
     public void submitScore(int s)   { if (s > highScore) highScore = s; }
     /** Only ever raises the unlocked level, clamped to 1..MAX_LEVEL. */

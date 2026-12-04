@@ -10,9 +10,9 @@ import java.awt.geom.*;
  */
 public class MainMenuRenderer {
     static final String[] TITLES = {"PLAY \u2013 SOLO", "CO-OP & VERSUS", "MY ACCOUNT",
-                                    "HOW TO PLAY", "LOG OUT"};
+                                    "HOW TO PLAY", "AUDIO", "LOG OUT"};
     static final String[] DETAILS = {"Single-player adventure", "Play with a friend", "Manage your account",
-                                     "Learn the basics", "Sign out of this pilot"};
+                                     "Learn the basics", "Music and sound effects", "Sign out of this pilot"};
     static final Color CYAN = new Color(20, 205, 255), PURPLE = new Color(182, 95, 255);
     static final double[] RF = {1.0, 0.78, 0.95, 0.7, 1.0, 0.82, 0.92, 0.74};
 
@@ -312,6 +312,11 @@ public class MainMenuRenderer {
                 ic.drawLine(11, -11, 11, 8);
                 ic.drawLine(11, 8, 1, 10);
                 break;
+            case 4:             // speaker
+                ic.fillPolygon(new int[]{-10, -5, 1, 1, -5, -10}, new int[]{-4, -4, -9, 9, 4, 4}, 6);
+                ic.drawArc(3, -6, 8, 12, -50, 100);
+                ic.drawArc(5, -9, 12, 18, -50, 100);
+                break;
             default:            // log out
                 ic.drawRoundRect(-10, -11, 13, 22, 2, 2);
                 ic.drawLine(-5, 0, 11, 0);
@@ -323,28 +328,33 @@ public class MainMenuRenderer {
     }
 
     void pilotBadge(Graphics2D g2){
-        if (game.account == null) return;
-        Rectangle pilot = new Rectangle(ASTRANUM.GW - 262, 12, 244, 38);
-        g2.setColor(new Color(4, 13, 45, 220));
-        g2.fillRoundRect(pilot.x, pilot.y, pilot.width, pilot.height, 22, 22);
-        g2.setColor(new Color(70, 170, 255, 190));
-        g2.setStroke(new BasicStroke(1.5f));
-        g2.drawRoundRect(pilot.x, pilot.y, pilot.width, pilot.height, 22, 22);
+        Account a = game.account;
+        if (a == null) return;
+        Color th = PilotArt.theme(a.getTheme());
+        Rectangle card = new Rectangle(ASTRANUM.GW - 268, 8, 256, 70);
+
+        g2.setPaint(new GradientPaint(card.x, card.y, new Color(8, 22, 70, 235),
+                card.x, card.y + card.height, new Color(3, 8, 36, 240)));
+        g2.fillRoundRect(card.x, card.y, card.width, card.height, 22, 22);
+        g2.setColor(PilotArt.alpha(th, 60));
+        g2.setStroke(new BasicStroke(6f));
+        g2.drawRoundRect(card.x, card.y, card.width, card.height, 22, 22);
+        g2.setColor(th);
+        g2.setStroke(new BasicStroke(1.8f));
+        g2.drawRoundRect(card.x, card.y, card.width, card.height, 22, 22);
         g2.setStroke(new BasicStroke(1f));
-        g2.setFont(new Font("Arial", Font.BOLD, 12));
-        g2.setColor(new Color(130, 235, 255));
-        String who = "PILOT: " + game.account.getDisplayName() + " (" + game.account.getRankTitle() + ")";
-        int maxW = pilot.width - 62;
-        while (g2.getFontMetrics().stringWidth(who) > maxW && who.length() > 12) who = who.substring(0, who.length() - 1);
-        g2.drawString(who, pilot.x + 16, pilot.y + 24);
-        // helmet icon
-        int hx = pilot.x + pilot.width - 36, hy = pilot.y + 3;
-        g2.setColor(new Color(235, 240, 250));
-        g2.fillOval(hx, hy, 32, 32);
-        g2.setPaint(new GradientPaint(hx, hy + 8, new Color(30, 60, 140), hx, hy + 24, new Color(5, 10, 45)));
-        g2.fillRoundRect(hx + 5, hy + 8, 22, 16, 12, 12);
-        g2.setColor(new Color(255, 255, 255, 150));
-        g2.fillOval(hx + 9, hy + 10, 7, 4);
+
+        PilotArt.drawPortrait(g2, a.getAvatar(), a.getFrame(), th, card.x + 36, card.y + card.height / 2.0, 24);
+
+        g2.setFont(new Font("Arial", Font.BOLD, 15));
+        g2.setColor(Color.WHITE);
+        g2.drawString(HudRenderer.fit(g2, a.getDisplayName(), card.width - 84), card.x + 72, card.y + 28);
+        g2.setFont(new Font("Arial", Font.BOLD, 11));
+        g2.setColor(th);
+        g2.drawString(PilotArt.TITLES[a.getPilotTitle()], card.x + 72, card.y + 46);
+        g2.setFont(new Font("Arial", Font.PLAIN, 10));
+        g2.setColor(new Color(170, 190, 230));
+        g2.drawString("RANK: " + a.getRankTitle().toUpperCase(), card.x + 72, card.y + 60);
     }
 
     void footer(Graphics2D g2){

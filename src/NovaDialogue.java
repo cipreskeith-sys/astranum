@@ -1,12 +1,13 @@
 import astranum.story.DialogueBox;
 import astranum.story.DialogueBox.Expression;
 import astranum.story.DialogueBox.Line;
+import astranum.story.DialogueBox.Speaker;
 import astranum.story.StoryPlanet;
 import java.util.List;
 
 /**
- * NOVA's lines after a memory is recovered. The opening depends on how many memories the pilot has,
- * and each planet has its own reflection, so no two memories sound the same.
+ * NOVA's and Eli's lines. The opening depends on how many memories the pilot has, and each planet has its
+ * own reflection and Eli's own reaction, so no two memories sound the same.
  */
 final class NovaDialogue {
     private NovaDialogue() { }
@@ -21,6 +22,23 @@ final class NovaDialogue {
         "Your crew was in the ring shadow. Their last signals are still in my archive, and we can search for them.",
         "Someone changed our course, and you approved it. I know that is hard to hear. Whatever happened, we will face it together.",
         "The signal was a message from your past self. Your crew is out there, and we are going home together.",
+    };
+
+    /** Eli's own reaction to each memory, in planet order. */
+    private static final String[] ELI_REACTIONS = {
+        "A name... mine. I want to remember more of it.",
+        "A mission. So I was part of something important.",
+        "Someone was waiting for me. I need to find my way back to them.",
+        "The alarms... I can still hear them. I was there when it broke.",
+        "Someone is still calling. I want to hear the rest of that signal.",
+        "My crew. If there is any chance they are alive, I won't leave them behind.",
+        "Someone changed our course. Then I will find out who, and why.",
+        "Then let's finish this. All of us, going home together.",
+    };
+
+    private static final Expression[] ELI_EXPRESSIONS = {
+        Expression.DETERMINED, Expression.DETERMINED, Expression.HAPPY, Expression.WORRIED,
+        Expression.DETERMINED, Expression.WORRIED, Expression.CONFUSED, Expression.HAPPY,
     };
 
     static List<Line> forMemory(StoryPlanet planet, int recovered) {
@@ -38,28 +56,36 @@ final class NovaDialogue {
         Line recovery = new Line(Expression.EXCITED, opening);
         Line memory = new Line(Expression.HAPPY, planet.theme() + ": " + planet.memory());
         Line reflection = new Line(Expression.HAPPY, REFLECTIONS[planet.ordinal()]);
+        Line reaction = new Line(Speaker.ELI, ELI_EXPRESSIONS[planet.ordinal()], ELI_REACTIONS[planet.ordinal()]);
+
         if (last) {
-            return List.of(recovery, memory, reflection,
+            return List.of(recovery, memory, reflection, reaction,
                 new Line(Expression.CONFUSED,
                     "That is the last of the eight fragments. Shall we review the archive?",
                     "Not yet", "Let me view the collection"));
         }
         StoryPlanet next = all[planet.ordinal() + 1];
-        return List.of(recovery, memory, reflection,
+        return List.of(recovery, memory, reflection, reaction,
             new Line(Expression.CONFUSED,
                 "Our next destination is " + next.displayName() + ". Should we continue the journey?",
                 "Yes, keep exploring!", "Let me view the collection"));
     }
 
-    /** NOVA's first words after sign-in. Heard once per account. */
+    /** The first conversation after sign-in. Heard once per account. */
     static List<Line> introduction() {
         return List.of(
             new Line(Expression.EXCITED,
                 "Captain? Oh, thank goodness. Your systems are finally waking up. I am NOVA, the ship AI of ASTRANUM-1."),
+            new Line(Speaker.ELI, Expression.CONFUSED,
+                "Where... where am I? My head hurts. I can't remember how I got here."),
             new Line(Expression.WORRIED,
                 "The ship is badly damaged, and you have lost your memory. I could only recover fragments of who you are."),
+            new Line(Speaker.ELI, Expression.WORRIED,
+                "Then who am I? Do I have a family? Is anyone waiting for me?"),
             new Line(Expression.HAPPY,
                 "I believe your name is Eli Reyes, a Filipino astronaut. The rest of your past is scattered across the eight planets of this system."),
+            new Line(Speaker.ELI, Expression.DETERMINED,
+                "Then I'll find out who I am. Where do we start?"),
             new Line(Expression.CONFUSED,
                 "Every memory we recover brings back a little more of you, and of this ship. Something called V.O.I.D. took our energy source, and it is still out there. Let's begin with Mercury, Captain."));
     }

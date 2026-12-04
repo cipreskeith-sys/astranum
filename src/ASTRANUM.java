@@ -1,5 +1,4 @@
 
-import javax.sound.sampled.*;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
@@ -7,9 +6,11 @@ import java.awt.geom.*;
 import java.util.*;
 import java.util.prefs.Preferences;
 import astranum.story.DialogueBox;
+import astranum.story.LevelCompleteScreen;
 import astranum.story.StoryCollectionPanel;
 import astranum.story.StoryPlanet;
 import astranum.story.StoryProgress;
+import astranum.story.VoiceService;
 
 public class ASTRANUM extends JPanel implements ActionListener, KeyListener, MouseListener, MouseMotionListener {
 
@@ -29,12 +30,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         "The final frontier. Good luck!"};
     // Level 1 (Mercury) is the entry planet, so it is tuned gentler. Levels 2-8 are unchanged.
     static final int[] GOALS = {10,20,25,30,40,50,60,75};
-    static final Color[] SKY_TOP = {
-        new Color(60,40,30), new Color(80,60,20), new Color(5,10,40), new Color(60,15,10),
-        new Color(70,50,30), new Color(50,45,30), new Color(20,50,70), new Color(5,10,50)};
-    static final Color[] SKY_BOT = {
-        new Color(120,80,50), new Color(140,100,30), new Color(20,5,60), new Color(120,40,20),
-        new Color(120,80,40), new Color(90,80,50), new Color(40,90,120), new Color(5,5,30)};
+    static final Color[] SKY_TOP = CosmosArt.TOP;
+    static final Color[] SKY_BOT = CosmosArt.BOT;
     static final String[] CHECKPOINT_BOSSES = {
         "EMBER IMP", "VENOM WISP", "MOON GOBBLER", "DUST WRAITH",
         "STORM EYE", "FROST LURKER", "TILT TENTACLE", "VOID STARER"};
@@ -45,10 +42,10 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         new Color(240,120,50), new Color(190,210,60), new Color(60,200,170), new Color(235,70,60),
         new Color(235,165,80), new Color(200,170,235), new Color(90,225,235), new Color(120,105,255)};
 
-    enum State { INTRO, AUTH, ACCOUNT, ACCOUNT_FORM, MENU, MODE_SELECT, SOLO_LEVELS, STORY_COLLECTION, PROFILE, HOWTO, GARAGE, LEVELS, LEVEL_INTRO, PLAYING, PAUSED, REVIVE, LEVEL_COMPLETE, GAME_OVER, VICTORY }
+    enum State { INTRO, AUTH, ACCOUNT, ACCOUNT_FORM, MENU, MODE_SELECT, SOLO_LEVELS, STORY_COLLECTION, PROFILE, HOWTO, GARAGE, LEVELS, AUDIO, LEVEL_INTRO, PLAYING, PAUSED, REVIVE, LEVEL_COMPLETE, GAME_OVER, VICTORY }
     enum Mode { SOLO, COOP, VERSUS }
 
-    static final int MENU_ITEMS = 5;
+    static final int MENU_ITEMS = 6;
 
     // ============ CORE ============
     JFrame frame;
@@ -80,6 +77,13 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     Color p1Visor = new Color(60,140,230), p2Visor = new Color(230,80,80);
     SpaceshipGarage.ShipDef equippedShip = SpaceshipGarage.CATALOG.get(0);
     int profileEditing = 1;
+    PlayerLook look1 = PlayerLook.defaults(1);
+    PlayerLook look2 = PlayerLook.defaults(2);
+    final HudRenderer hud = new HudRenderer(this);
+    final CustomizeScreen custom = new CustomizeScreen(this);
+    final AccountScreen accountScreen = new AccountScreen(this);
+    final AudioSettingsScreen audioScreen = new AudioSettingsScreen(this);
+    int guardiansDefeated = 0;
 
     static final Color[] SUIT_COLORS = {
         new Color(245,245,250), new Color(255,180,120), new Color(120,220,160),
@@ -153,6 +157,10 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     final StoryProgress storyProgress = new StoryProgress();
     final StoryCollectionPanel storyCollection = new StoryCollectionPanel(storyProgress);
     final DialogueBox astronautDialogue = new DialogueBox();
+    // The fragment just won waits for the results screen to be confirmed, so the story never covers the results.
+    StoryPlanet pendingStory = null;
+    boolean levelAnnounce = false;
+    int resultFrame = 0;
 
     // ============ WARP INTRO ============
     final int WC = 260;
@@ -192,18 +200,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         this.frame = f;
         this.fullScreenManager = f == null ? null : new FullScreenManager(f);
         storyCollection.setOnBack(this::closeStoryCollection);
-        storyProgress.addListener(planet -> SwingUtilities.invokeLater(() ->
-            astronautDialogue.play(NovaDialogue.forMemory(planet, storyProgress.count()),
-                choice -> {
-                    // After the final memory the ending plays first; the archive is offered from there.
-                    if (choice == 1 && !storyProgress.isComplete()) {
-                        showStoryCollection();
-                    }
-                },
-                () -> {
-                    if (storyProgress.isComplete()) playFinalRevelation();
-                    else playPendingBriefing();
-                })));
+        storyProgress.addListener(planet -> pendingStory = planet);
         garagePanel = new SpaceshipGarage(new SpaceshipGarage.Host() {
             @Override public String getUsername() { return account != null ? account.getUsername() : "guest"; }
             @Override public boolean isGuest() { return account == null || !account.canSaveProgress(); }
@@ -235,6 +232,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             p2Suit = new Color(prefs.getInt("p2Suit", p2Suit.getRGB()), true);
             p2Visor = new Color(prefs.getInt("p2Visor", p2Visor.getRGB()), true);
         } catch (Exception ignored) {}
+        loadLooks();
 
         setupControls();
         createBg(); createPlanets(); createWarp();
@@ -264,6 +262,31 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         bottomPanel.add(soundBtn); bottomPanel.add(menuBtn); bottomPanel.add(exitBtn);
     }
 
+    String lookKey1(){ return "p1." + (account != null && account.canSaveProgress() ? account.getUsername() : "guest"); }
+
+    void loadLooks(){
+        look1 = PlayerLook.load(prefs, lookKey1(), 1);
+        look2 = PlayerLook.load(prefs, "p2", 2);
+        look2.avoidIdentity(look1.v[PlayerLook.ID]);
+        try { guardiansDefeated = prefs.getInt("guardians." + lookKey1(), 0); } catch (Exception ignored) {}
+    }
+
+    void countGuardian(){
+        guardiansDefeated++;
+        try { prefs.putInt("guardians." + lookKey1(), guardiansDefeated); } catch (Exception ignored) {}
+    }
+
+    void addTrail(int px,int py,int who){
+        if (particles.size()>700) return;
+        PlayerLook lk = (who==1) ? look1 : look2;
+        Color c = lk.trail(frameCount + rnd.nextInt(30));
+        Particle p = new Particle(px-4, py+24+rnd.nextInt(6),
+            -2-rnd.nextDouble()*2, rnd.nextDouble()*2-1, 0, 14,
+            rnd.nextBoolean() ? c : blend(c, Color.WHITE, 0.5), 6);
+        p.shape = lk.v[PlayerLook.PARTICLE];
+        particles.add(p);
+    }
+
     void updateTopPanelVisibility() {
         boolean show2 = (mode==Mode.COOP);
         score2Label.setVisible(show2);
@@ -279,7 +302,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     boolean menuScene(){
         switch (state){
-            case AUTH: case ACCOUNT: case ACCOUNT_FORM: case MENU: case MODE_SELECT:
+            case AUTH: case ACCOUNT: case ACCOUNT_FORM: case MENU: case MODE_SELECT: case AUDIO:
             case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS: return true;
             default: return false;
         }
@@ -332,8 +355,12 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         boolean pz  = state==State.PLAYING||state==State.PAUSED;
         if (pauseBtn.isEnabled()   != pz)  pauseBtn.setEnabled(pz);
         if (restartBtn.isEnabled() != run) restartBtn.setEnabled(run);
-        for (JButton b : new JButton[]{pauseBtn,restartBtn,soundBtn,menuBtn,exitBtn})
-            if (!b.isVisible()) b.setVisible(true);
+        // During a story scene only SOUND stays in the bottom bar. The rest return when the scene ends.
+        boolean storyOn = astronautDialogue.isPlaying();
+        for (JButton b : new JButton[]{pauseBtn,restartBtn,soundBtn,menuBtn,exitBtn}) {
+            boolean want = !storyOn || b == soundBtn;
+            if (b.isVisible() != want) b.setVisible(want);
+        }
 
         boolean showBars = state != State.AUTH && state != State.GARAGE;
         if (topPanel.isVisible() != showBars){
@@ -399,7 +426,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         garagePanel.revalidate();
         garagePanel.repaint();
         if (parent != null) parent.repaint();
-        SoundFX.playMusic("menu");
+        SoundFX.playMusic("garage");
     }
 
     void goSoloHub(){
@@ -453,6 +480,43 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         astronautDialogue.play(FinalRevelation.script(), choice -> {
             if (choice == 1) showStoryCollection();
         }, null);
+    }
+
+    /** Plays the memory story for a fragment the pilot just won. */
+    void playStory(StoryPlanet planet){
+        astronautDialogue.play(NovaDialogue.forMemory(planet, storyProgress.count()),
+            choice -> {
+                // "Let me view the collection" opens the archive once the memory is complete.
+                if (choice == 1 && !storyProgress.isComplete()) showStoryCollection();
+            },
+            () -> {
+                if (storyProgress.isComplete()) playFinalRevelation();
+                else if (state == State.LEVEL_COMPLETE) levelAnnounce = true;
+            });
+    }
+
+    /** Confirms the results: the memory story plays first when a fragment was won, then the next mission starts. */
+    void advanceLevelComplete(){
+        if (astronautDialogue.isPlaying()) return;
+        if (pendingStory != null){
+            StoryPlanet planet = pendingStory;
+            pendingStory = null;
+            playStory(planet);
+            return;
+        }
+        startLevel(level + 1);
+    }
+
+    /** Confirms the victory screen: the final memory story plays first when one was won. */
+    void advanceVictory(){
+        if (astronautDialogue.isPlaying()) return;
+        if (pendingStory != null){
+            StoryPlanet planet = pendingStory;
+            pendingStory = null;
+            playStory(planet);
+            return;
+        }
+        goMenu();
     }
 
     /** NOVA's opening. The pilot hears it once; a guest hears it every session. */
@@ -520,7 +584,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         alienHint = "Level " + level + ": " + PLANETS[level-1] + " - " + TAGS[level-1];
         alienTimer = 220;
         updateTopPanelVisibility();
-        SoundFX.play(SoundFX.levelUp);
+        SoundFX.play(SoundFX.launchRoar);
+        SoundFX.setPlanet(nl);
+        SoundFX.setCoop(mode!=Mode.SOLO);
         SoundFX.playMusic("game");
         requestFocusInWindow();
     }
@@ -540,12 +606,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
     void toggleSound(){
         SoundFX.setEnabled(!SoundFX.enabled);
+        VoiceService.setEnabled(SoundFX.enabled);
         soundBtn.setText("SOUND: " + (SoundFX.enabled?"ON":"OFF"));
         SoundFX.play(SoundFX.click);
         requestFocusInWindow();
     }
 
     void completeLevel(){
+        pendingStory = null; levelAnnounce = false; resultFrame = 0;
         levelBonus = 500*level;
         boolean player1Won = mode != Mode.VERSUS || levelProgress >= levelGoal;
         if (mode==Mode.VERSUS){
@@ -557,13 +625,16 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
         if (player1Won) awardCoins(COINS_PER_LEVEL * level);
         if (score > highScore) highScore = score;
-        if (level < MAX_LEVEL && unlockedLevel < level+1) unlockedLevel = level+1;
+        boolean newPlanet = level < MAX_LEVEL && unlockedLevel < level+1;
+        if (newPlanet) unlockedLevel = level+1;
         // Every mode records the planet's fragment on the signed-in account. Versus rivals who are not
         // the account holder have no account, so only the account holder's progress is recorded.
         storyProgress.award(StoryPlanet.values()[level-1]);
+        if (pendingStory != null) SoundFX.play(SoundFX.fragment);
         save();
-        clearObjects(); SoundFX.stopMusic(); SoundFX.play(SoundFX.levelUp);
+        clearObjects(); SoundFX.play(newPlanet ? SoundFX.unlock : SoundFX.levelUp);
         state = (level >= MAX_LEVEL) ? State.VICTORY : State.LEVEL_COMPLETE;
+        SoundFX.playMusic(state==State.VICTORY ? "victory" : "celebrate");
     }
 
     /** Saves local settings (co-op partner) and the active account's progress. */
@@ -572,6 +643,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             prefs.put("p2Name", p2Name);
             prefs.putInt("p2Suit", p2Suit.getRGB());
             prefs.putInt("p2Visor", p2Visor.getRGB());
+            look2.save(prefs, "p2");
+            look1.save(prefs, lookKey1());
         } catch (Exception ignored) {}
         syncAccount();
     }
@@ -600,16 +673,20 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     // ============================================================
     @Override public void actionPerformed(ActionEvent e){
         frameCount++;
+        SoundFX.setIntensity(state==State.PLAYING && (lives<=1 || activeBoss!=null) ? 1f : 0f);
+        SoundFX.setThrust(state==State.PLAYING ? ((p1Up||p1Down||p2Up||p2Down) ? 1f : 0.35f) : 0f);
+        SoundFX.duck(astronautDialogue.isPlaying());
         switch (state){
             case INTRO: updateIntro(); break;
             case AUTH: case ACCOUNT: case ACCOUNT_FORM:
-            case MENU: case MODE_SELECT: case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS:
+            case MENU: case MODE_SELECT: case SOLO_LEVELS: case STORY_COLLECTION: case PROFILE: case HOWTO: case GARAGE: case LEVELS: case AUDIO:
                 updateBackdrop(1.4); break;
             case LEVEL_INTRO: updateLevelIntro(); break;
             case PLAYING: if (hitStop>0) hitStop--; else updateGame(); break;
             case REVIVE: updateReviveTimer(); break;
             case LEVEL_COMPLETE: case GAME_OVER: case VICTORY:
                 updateBackdrop(1.0); updateParticles();
+                resultFrame++;
                 if (state==State.VICTORY && frameCount%2==0) spawnConfetti();
                 break;
             default: break;
@@ -624,24 +701,31 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         menuArt.update(state==State.MENU,menuIndex);
         updateMenuControls();
         updateLabels();
+        hud.track();
         repaint();
     }
 
     void updateIntro(){
         introFrame++;
-        if (introFrame==2) SoundFX.play(SoundFX.swoosh);
-        if (introFrame==130){ SoundFX.play(SoundFX.boom); flashAlpha=255; }
-        if (introFrame==300) SoundFX.play(SoundFX.levelUp);
+        if (introFrame==2)   SoundFX.play(SoundFX.swoosh);        // galaxy wakes
+        if (introFrame==38)  SoundFX.play(SoundFX.ignite);        // engine ignites
+        if (introFrame==80)  SoundFX.play(SoundFX.launchRoar);    // liftoff
+        if (introFrame==130) SoundFX.play(SoundFX.boom);          // title reveal
+        if (introFrame==170) SoundFX.play(SoundFX.powerup);       // title settles, loading starts
+        if (introFrame==270) SoundFX.play(SoundFX.levelUp);       // ready
         double sp = warpSpeed();
         for (int i=0;i<WC;i++){
             wD[i] += wS[i]*sp*(1+wD[i]/120.0);
             if (wD[i]>900){ wD[i]=5+rnd.nextInt(60); wA[i]=rnd.nextDouble()*Math.PI*2; }
         }
-        if (introFrame>=340) goMenu();
+        if (introFrame>=316) goMenu();
     }
     double warpSpeed(){
-        if (introFrame<140) return 0.4+0.6*introFrame/140.0;
-        return Math.max(0.05, 1.0-(introFrame-140)/70.0);
+        if (introFrame<40){
+            double t = Math.min(1, introFrame/40.0);
+            return 0.2 + 0.8*t*t*(3-2*t);                          // eases in from a slow drift
+        }
+        return Math.max(0.05, 1.0-(introFrame-40)/50.0);            // eases out smoothly
     }
     void createWarp(){
         for (int i=0;i<WC;i++){
@@ -652,6 +736,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void updateLevelIntro(){
+        // The briefing plays before the ship flies in, so the level never starts under the story.
+        if (astronautDialogue.isPlaying()){ updateBackdrop(1.0); return; }
         levelIntroTimer++;
         updateBackdrop(3.0);
         double t = Math.min(1.0, levelIntroTimer/100.0);
@@ -669,7 +755,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 p2Y = GH/2 + 60 + (int)(Math.cos(levelIntroTimer*0.09)*10);
             }
         }
-        if (levelIntroTimer%3==0){ addTrail(p1X,p1Y); if (mode!=Mode.SOLO) addTrail(p2X,p2Y); }
+        if (levelIntroTimer%3==0){ addTrail(p1X,p1Y,1); if (mode!=Mode.SOLO) addTrail(p2X,p2Y,2); }
         updateParticles();
         if (levelIntroTimer>=170){
             p1X = 150;
@@ -681,6 +767,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void updateGame(){
+        if (mode==Mode.COOP && !p1Alive && !p2Alive){ endGame("BOTH PLAYERS ELIMINATED!"); return; }
         updatePlayer();
         updateObjects();
         spawnObjects();
@@ -690,7 +777,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         if (state != State.PLAYING) return;
         updateTimers();
         if (inv1>0) inv1--; if (inv2>0) inv2--;
-        if (frameCount%2==0){ addTrail(p1X,p1Y); if (mode!=Mode.SOLO && p2Alive) addTrail(p2X,p2Y); }
+        if (frameCount%2==0){ addTrail(p1X,p1Y,1); if (mode!=Mode.SOLO && p2Alive) addTrail(p2X,p2Y,2); }
         updateParticles();
 
         evC++;
@@ -892,8 +979,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         bossBannerTimer=170;
         flashAlpha=140;
         shake=Math.max(shake,10);
-        SoundFX.play(SoundFX.alarm);
-        SoundFX.play(SoundFX.boom);
+        SoundFX.play(SoundFX.bossIntro);
+        SoundFX.playBoss();
         setMsg(planetBoss?"WARNING: PLANET BOSS APPROACHING!":"CHECKPOINT GUARDIAN AHEAD!",160);
         alienHint=(planetBoss?"The guardian of "+PLANETS[level-1]+"! ":"A checkpoint guardian! ")
             +"Hold SPACE to fire!"+(mode==Mode.COOP?" (P2: ENTER)":"");
@@ -936,6 +1023,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                     if(!bounds.intersects(asteroid.bounds())) continue;
                     burst(asteroid.x+asteroid.size/2.0,asteroid.y+asteroid.size/2.0,new Color(255,190,80),12,4);
                     asteroids.remove(asteroidIndex);
+                    SoundFX.play(SoundFX.pop);
                     if(bullet.owner==1) addScore1(25); else addScore2(25);
                     bullets.remove(i);
                     break;
@@ -951,7 +1039,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         int px=who==1?p1X:p2X, py=who==1?p1Y:p2Y;
         bullets.add(new Bullet(px+PW-4,py+PH/2-3,who));
         if (who==1) fireCooldown1=12; else fireCooldown2=12;
-        if ((shotCount++&1)==0) SoundFX.play(SoundFX.alarm);
+        if ((shotCount++&1)==0) SoundFX.play(SoundFX.laser);
     }
 
     void checkBossCollisions(){
@@ -1065,7 +1153,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void smash(int x,int y){
         burst(x,y,new Color(255,190,80),14,5);
-        addScore1(25); SoundFX.play(SoundFX.collect);
+        addScore1(25); SoundFX.play(SoundFX.pop);
         shake = Math.max(shake,5);
     }
 
@@ -1150,7 +1238,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
         state = State.REVIVE;
         revivingPlayer = who;
-        SoundFX.stopMusic(); SoundFX.play(SoundFX.alarm);
+        SoundFX.play(SoundFX.alarm);
         mathTier = Math.min(7, level + reviveCount/2);
         genMath();
         reviveTotalMs = 5000;
@@ -1225,7 +1313,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             return true;
         } else {
             SoundFX.play(SoundFX.wrong);
-            if (mode==Mode.SOLO || (revivingPlayer==1 && lives2<1) || (revivingPlayer==2 && lives<1)){
+            if (mode==Mode.SOLO || (revivingPlayer==1 && !p2Alive) || (revivingPlayer==2 && !p1Alive)){
                 endGame("WRONG! Answer was "+correctAnswer);
             } else {
                 if (revivingPlayer==1){ p1Alive=false; lives=0; }
@@ -1243,7 +1331,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         long remaining = reviveEndTime - System.currentTimeMillis();
         if (remaining<=0){
             SoundFX.play(SoundFX.wrong);
-            if (mode==Mode.SOLO || (revivingPlayer==1 && lives2<1) || (revivingPlayer==2 && lives<1)){
+            if (mode==Mode.SOLO || (revivingPlayer==1 && !p2Alive) || (revivingPlayer==2 && !p1Alive)){
                 endGame("TIME'S UP! Answer was "+correctAnswer);
             } else {
                 if (revivingPlayer==1){ p1Alive=false; lives=0; }
@@ -1283,8 +1371,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         state = State.GAME_OVER;
         gameOverReason = reason;
         if (score > highScore) highScore = score;
-        save(); hideRevive(); SoundFX.stopMusic();
-        SoundFX.play(SoundFX.gameOver);
+        save(); hideRevive(); SoundFX.playMusic("gameover");
         shake = 12; requestFocusInWindow();
     }
 
@@ -1375,13 +1462,6 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    void addTrail(int px,int py){
-        if (particles.size()>700) return;
-        particles.add(new Particle(px-4, py+24+rnd.nextInt(6),
-            -2-rnd.nextDouble()*2, rnd.nextDouble()*2-1, 0, 14,
-            rnd.nextBoolean()?new Color(255,170,40):new Color(255,230,120), 4));
-    }
-
     void spawnConfetti(){
         Color[] cols = {Color.YELLOW,Color.CYAN,Color.MAGENTA,Color.ORANGE,Color.GREEN,Color.WHITE};
         for (int i=0;i<2 && particles.size()<700;i++)
@@ -1411,6 +1491,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case ACCOUNT: return "MY ACCOUNT";
             case ACCOUNT_FORM: return "ACCOUNT";
             case MENU: return "MENU";
+            case AUDIO: return "AUDIO";
             case MODE_SELECT: return "CHOOSE MODE";
             case SOLO_LEVELS: return "SOLO MODE";
             case STORY_COLLECTION: return "STORY COLLECTION";
@@ -1557,6 +1638,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
         if (state==State.INTRO){ drawIntro(g2); g2.dispose(); return; }
+        // A story scene owns the whole canvas: the menu, HUD and level art are not drawn behind it.
+        if (astronautDialogue.isPlaying()){ drawStoryBackdrop(g2); g2.dispose(); return; }
 
         AffineTransform orig = g2.getTransform();
         if (shake>0) g2.translate(rnd.nextInt(shake+1)-shake/2, rnd.nextInt(shake+1)-shake/2);
@@ -1569,7 +1652,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         } else {
             drawSpace(g2);
             drawSun(g2);
-            if (!menuScene()) for (Planet3D p:planets) p.draw(g2);
+            if (!menuScene()) drawBgPlanets(g2);
             if (state==State.MENU || state==State.AUTH) menuArt.drawScenery(g2);
             if (inGame){
                 drawObjects3D(g2);
@@ -1577,6 +1660,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 if (state!=State.GAME_OVER && state!=State.LEVEL_COMPLETE){
                     if (p1Alive) drawPlayer(g2, p1X, p1Y, 1);
                     if (mode==Mode.COOP && p2Alive) drawPlayer(g2, p2X, p2Y, 2);
+                    hud.drawMarkers(g2);
                     drawAlien(g2);
                 }
             }
@@ -1585,7 +1669,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
         g2.setTransform(orig);
 
-        if (state==State.LEVEL_INTRO||state==State.PLAYING||state==State.PAUSED||state==State.REVIVE){
+        if ((state==State.LEVEL_INTRO||state==State.PLAYING||state==State.PAUSED||state==State.REVIVE)
+                && !astronautDialogue.isPlaying()){
             if (mode==Mode.VERSUS) drawVersusHUD(g2);
             else drawHUD(g2);
         }
@@ -1595,6 +1680,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case ACCOUNT: drawAccount(g2); break;
             case ACCOUNT_FORM: drawAccountForm(g2); break;
             case MENU: drawMenu(g2); break;
+            case AUDIO: audioScreen.draw(g2); break;
             case MODE_SELECT: drawModeSelect(g2); break;
             case SOLO_LEVELS: drawSoloLevels(g2); break;
             case STORY_COLLECTION: break;
@@ -1602,14 +1688,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case HOWTO: drawHowTo(g2); break;
             case GARAGE: break;
             case LEVELS: drawLevelSelect(g2); break;
-            case LEVEL_INTRO: drawLevelBanner(g2); break;
+            case LEVEL_INTRO: if (!astronautDialogue.isPlaying()) drawLevelBanner(g2); break;
             case PAUSED: drawPause(g2); break;
             case REVIVE:
                 g2.setColor(new Color(120,0,0,110));
                 g2.fillRect(0,0,GW,GH); break;
-            case LEVEL_COMPLETE: drawLevelComplete(g2); break;
+            case LEVEL_COMPLETE: if (!astronautDialogue.isPlaying()) drawLevelComplete(g2); break;
             case GAME_OVER: drawGameOver(g2); break;
-            case VICTORY: drawVictory(g2); break;
+            case VICTORY: if (!astronautDialogue.isPlaying()) drawVictory(g2); break;
             default: break;
         }
         if (flashAlpha>0){
@@ -1696,6 +1782,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     void drawSpaceLocal(Graphics2D g2, int theme, int yLocal, int h){
         g2.setPaint(new GradientPaint(0, yLocal, SKY_TOP[theme], 0, yLocal + h, SKY_BOT[theme]));
         g2.fillRect(0, yLocal, GW, h);
+        g2.drawImage(CosmosArt.image(theme), 0, yLocal, GW, h, null);
 
         for (Nebula n:nebulas){
             Color c = SKY_TOP[theme].brighter();
@@ -1718,7 +1805,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     void drawSunLocal(Graphics2D g2, int theme, int yLocal){
         if (theme >= 4) return;
         g2.setPaint(new RadialGradientPaint(1050, yLocal - 180, 260, new float[]{0f,0.35f,1f},
-            new Color[]{new Color(255,240,140,255), new Color(255,170,30,200), new Color(255,120,0,0)}));
+            new Color[]{new Color(255,225,170,70), new Color(255,160,90,40), new Color(255,120,0,0)}));
         g2.fillOval(790, yLocal - 440, 520, 520);
     }
 
@@ -1758,73 +1845,50 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void drawIntro(Graphics2D g2){
         g2.setColor(Color.BLACK); g2.fillRect(0,0,GW,GH);
+        double[] sh = IntroArt.shake(introFrame);
+        g2.translate(sh[0], sh[1]);
         int cx=GW/2, cy=GH/2-20;
         double sp = warpSpeed();
-        float glow = (float)Math.min(0.5, introFrame/300.0);
-        g2.setPaint(new RadialGradientPaint(cx,cy,380,new float[]{0f,1f},
-            new Color[]{new Color(40,90,200,(int)(glow*255)), new Color(0,0,0,0)}));
-        g2.fillRect(0,0,GW,GH);
-        for (int i=0;i<WC;i++){
-            double d=wD[i], a=wA[i];
-            double len=wS[i]*sp*(1+d/120.0)*5+2;
-            double x1=cx+Math.cos(a)*d, y1=cy+Math.sin(a)*d;
-            double x2=cx+Math.cos(a)*Math.max(0,d-len), y2=cy+Math.sin(a)*Math.max(0,d-len);
-            int al=(int)Math.min(255,40+d*0.7);
-            g2.setColor(new Color(160,210,255,al));
-            g2.setStroke(new BasicStroke((float)Math.min(3.0,0.6+d/250.0)));
-            g2.draw(new Line2D.Double(x2,y2,x1,y1));
+
+        float scene = (float)IntroArt.span(introFrame, 0, 40);
+        if (scene>0){
+            Composite sc=g2.getComposite();
+            g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER,scene));
+            IntroArt.scene(g2,introFrame);
+            g2.setComposite(sc);
         }
-        g2.setStroke(new BasicStroke(1));
-        if (introFrame<90){
-            float a=(float)Math.min(1.0,introFrame/30.0);
-            g2.setColor(new Color(150,220,255,(int)(a*255)));
-            g2.setFont(new Font("Arial",Font.BOLD,20));
-            drawCentered(g2,"ENTERING HYPERSPACE...",GH-120);
+
+        // streaks fade in from black and fade out before the rocket climbs, so nothing flashes white at the start
+        double warpFade = IntroArt.span(introFrame, 4, 30) * (1 - IntroArt.span(introFrame, 30, 70));
+        if (warpFade>0){
+            for (int i=0;i<WC;i++){
+                double d=wD[i], a=wA[i];
+                double len=wS[i]*sp*(1+d/120.0)*5+2;
+                double x1=cx+Math.cos(a)*d, y1=cy+Math.sin(a)*d;
+                double x2=cx+Math.cos(a)*Math.max(0,d-len), y2=cy+Math.sin(a)*Math.max(0,d-len);
+                int al=(int)(Math.min(120, 20+d*0.4)*warpFade);
+                g2.setColor(new Color(160,210,255,Math.max(0,Math.min(255,al))));
+                g2.setStroke(new BasicStroke((float)Math.min(2.5,0.6+d/250.0)));
+                g2.draw(new Line2D.Double(x2,y2,x1,y1));
+            }
+            g2.setStroke(new BasicStroke(1));
         }
-        if (introFrame>60){
-            double t=Math.min(1.0,(introFrame-60)/80.0);
-            double ease=1-Math.pow(1-t,3);
-            double scale=1+4*(1-ease);
-            float alpha=(float)Math.min(1.0,t*1.4);
-            Composite oc=g2.getComposite();
-            AffineTransform ot=g2.getTransform();
-            g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER,alpha));
-            g2.translate(cx,cy); g2.scale(scale,scale);
-            g2.setFont(new Font("Arial",Font.BOLD,100));
-            FontMetrics fm=g2.getFontMetrics();
-            String title="ASTRANUM";
-            int w=fm.stringWidth(title);
-            g2.setColor(new Color(0,190,255,28));
-            for (int dx=-6;dx<=6;dx+=3) for (int dy=-6;dy<=6;dy+=3) g2.drawString(title,-w/2+dx,30+dy);
-            g2.setPaint(new GradientPaint(0,-50,Color.WHITE,0,40,new Color(0,200,255)));
-            g2.drawString(title,-w/2,30);
-            g2.setTransform(ot); g2.setComposite(oc);
+
+        IntroArt.actors(g2, introFrame);
+        IntroArt.flash(g2, introFrame);
+        IntroArt.title(g2, introFrame);
+
+        if (introFrame>=170){
+            double pr = IntroArt.span(introFrame, 170, 270);
+            String[] msgs = {"Charging jetpack...", "Calibrating math core...", "Loading star maps..."};
+            String msg = pr>=0.98 ? "Ready for launch!" : msgs[(int)(pr*3)];
+            IntroArt.loading(g2, introFrame, msg, pr);
         }
-        if (introFrame>170){
-            double pr=Math.min(1.0,(introFrame-170)/150.0);
-            int bx=GW/2-220, by=GH-110;
-            g2.setColor(new Color(255,255,255,40));
-            g2.fillRoundRect(bx,by,440,16,16,16);
-            g2.setPaint(new GradientPaint(bx,by,new Color(0,200,255),bx+440,by,new Color(160,90,255)));
-            g2.fillRoundRect(bx,by,(int)(440*pr),16,16,16);
-            g2.setColor(Color.WHITE); g2.drawRoundRect(bx,by,440,16,16,16);
-            String[] msgs={"Charging jetpack...","Calibrating math core...","Loading star maps...","Ready for launch!"};
-            g2.setFont(new Font("Arial",Font.PLAIN,16));
-            g2.setColor(new Color(190,220,255));
-            drawCentered(g2,msgs[(int)(pr*3.99)],by-12);
-        }
-        if (introFrame>40 && (introFrame/30)%2==0){
-            g2.setColor(new Color(255,255,255,120));
-            g2.setFont(new Font("Arial",Font.PLAIN,13));
-            g2.drawString("Press any key to skip",GW-160,GH-14);
-        }
-        if (introFrame>330){
-            int a=Math.min(255,(introFrame-330)*255/35);
+        if (introFrame>20) IntroArt.skip(g2);
+
+        if (introFrame>=300){
+            int a = (int)(255*IntroArt.span(introFrame, 300, 316));
             g2.setColor(new Color(0,0,0,a)); g2.fillRect(0,0,GW,GH);
-        }
-        if (flashAlpha>0){
-            g2.setColor(new Color(255,255,255,Math.min(255,flashAlpha)));
-            g2.fillRect(0,0,GW,GH);
         }
     }
 
@@ -1835,7 +1899,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         g2.setPaint(new GradientPaint(0,0,ms?new Color(3,7,36):SKY_TOP[th],
                                       0,GH,ms?new Color(9,22,84):SKY_BOT[th]));
         g2.fillRect(0,0,GW,GH);
-        for (Nebula n:nebulas){
+        if (!ms) CosmosArt.draw(g2, th);
+        for (Nebula n:nebulas){ if (!ms) continue;
             Color c = ms?new Color(60,70,200):SKY_TOP[th].brighter();
             g2.setPaint(new RadialGradientPaint((float)n.x,(float)n.y,n.r,new float[]{0f,1f},
                 new Color[]{new Color(c.getRed(),c.getGreen(),c.getBlue(),50),
@@ -1843,11 +1908,17 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             g2.fillRect((int)(n.x-n.r),(int)(n.y-n.r),n.r*2,n.r*2);
         }
         for (BgStar s:bgStars){
-            int a=90+s.size*55;
+            int a=ms?90+s.size*55:55+s.size*28;
             if (s.size==1 && ((frameCount+(int)s.y)/25)%3==0) a=60;
             g2.setColor(new Color(255,255,255,Math.min(255,a)));
             g2.fillOval((int)s.x,(int)s.y,s.size,s.size);
         }
+    }
+
+    /** The plain space behind a story scene. The menu and level art stay hidden while the story plays. */
+    void drawStoryBackdrop(Graphics2D g2){
+        drawSpace(g2);
+        drawBgPlanets(g2);
     }
 
     void drawSun(Graphics2D g2){
@@ -1855,20 +1926,36 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         int th = level-1;
         if (th>=4) return;
         g2.setPaint(new RadialGradientPaint(1050,40,260,new float[]{0f,0.35f,1f},
-            new Color[]{new Color(255,240,140,255),new Color(255,170,30,200),new Color(255,120,0,0)}));
+            new Color[]{new Color(255,225,170,70), new Color(255,160,90,40),new Color(255,120,0,0)}));
         g2.fillOval(790,-220,520,520);
+    }
+
+    void drawBgPlanets(Graphics2D g2){
+        Composite oc=g2.getComposite();
+        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER,0.75f));
+        for (Planet3D p:planets) p.draw(g2);
+        g2.setComposite(oc);
     }
 
     void drawPlayer(Graphics2D g2, int px, int py, int who){
         if (who==1 && inv1>0 && (inv1/5)%2==0 && !sp1) return;
         if (who==2 && inv2>0 && (inv2/5)%2==0 && !sp2) return;
-        Color suit = (who==1)?p1Suit:p2Suit;
+        PlayerLook lk = (who==1)?look1:look2;
         Color visor = (who==1)?p1Visor:p2Visor;
         double tilt = Math.max(-0.35, Math.min(0.35, ((who==1)?v1Y:v2Y)*0.04));
+        g2.setPaint(new RadialGradientPaint(new Point2D.Float(px+PW/2f,py+PH/2f),60f,new float[]{0f,1f},
+            new Color[]{new Color(8,6,30,70),new Color(8,6,30,0)}));
+        g2.fillOval(px-30,py-40,PW+60,PH+80);
+        lk.drawGlow(g2, px, py, PW, PH, frameCount);
+        Color[] fl = lk.flame();
+        float ef=0.85f+0.15f*(float)Math.sin(frameCount*0.5);
+        g2.setPaint(new RadialGradientPaint(new Point2D.Float(px-4f,py+PH/2f),32f*ef,new float[]{0f,0.5f,1f},
+            new Color[]{PlayerLook.alpha(fl[1],235),PlayerLook.alpha(fl[0],150),PlayerLook.alpha(fl[0],0)}));
+        g2.fillOval(px-36,py+PH/2-32,64,64);
         AffineTransform old = g2.getTransform();
         g2.rotate(tilt, px+PW/2.0, py+PH/2.0);
-        if (who==1) SpaceshipGarage.drawShip(g2, equippedShip, px+PW/2.0, py+PH/2.0, PW/250.0, frameCount/60.0);
-        else drawSpaceship(g2, px, py, true, suit, visor);
+        if (who==1 && lk.v[PlayerLook.GARAGE]==1) SpaceshipGarage.drawShip(g2, equippedShip, px+PW/2.0, py+PH/2.0, PW/250.0, frameCount/60.0);
+        else lk.drawRocket(g2, px, py, visor, frameCount, true);
         g2.setTransform(old);
 
         boolean spd = (who==1)?sp1:sp2;
@@ -1958,8 +2045,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     void drawBossHealth(Graphics2D g2){
         if (activeBoss==null) return;
         int x=GW-390, y=18, w=360;
-        g2.setColor(new Color(0,0,0,190));
-        g2.fillRoundRect(x-14,y-14,w+28,64,14,14);
+        hudPanel(g2,x-14,y-14,w+28,64);
         g2.setColor(new Color(210,255,230));
         g2.setFont(new Font("Arial",Font.BOLD,14));
         String title=(activeBoss.planet ? "PLANET BOSS: " : "CHECKPOINT GUARDIAN: ")+activeBoss.name;
@@ -2014,7 +2100,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void drawAlien(Graphics2D g2){
         if (alienTimer<=0) return;
-        int ax = GW-140, ay = 90 + (int)(Math.sin(frameCount*0.05)*8);
+        int ax = GW-140, ay = 240 + (int)(Math.sin(frameCount*0.05)*8);
         g2.setColor(new Color(80,255,180,60));
         g2.fillOval(ax-14,ay-14,80,80);
         g2.setColor(new Color(120,255,180));
@@ -2041,8 +2127,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         int tw = fm.stringWidth(alienHint);
         int bw = tw+30;
         int bx = ax+60;
-        int by = ay-10;
-        if (bx+bw>GW-10) bx = ax-bw-10;
+        int by = ay+58;
+        if (bx+bw>GW-10) bx = GW-10-bw;
         g2.setColor(new Color(0,0,0,200));
         g2.fillRoundRect(bx,by,bw,36,14,14);
         g2.setColor(new Color(120,255,180));
@@ -2052,67 +2138,13 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void drawHUD(Graphics2D g2){
-        drawBossHealth(g2);
-        g2.setColor(new Color(0,0,0,140));
-        g2.fillRoundRect(10,8,380,86,18,18);
-
-        for (int i=0;i<3;i++) drawHeart(g2,22+i*30,16,22,i<lives);
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,13));
-        g2.drawString(p1Name, 22, 56);
-
-        if (mode==Mode.COOP){
-            g2.setColor(new Color(0,0,0,140));
-            g2.fillRoundRect(400,8,380,86,18,18);
-            for (int i=0;i<3;i++) drawHeart(g2,412+i*30,16,22,i<lives2);
-            g2.setColor(new Color(255,180,120));
-            g2.setFont(new Font("Arial",Font.BOLD,13));
-            g2.drawString(p2Name, 412, 56);
-        }
-
-        g2.setColor(new Color(200,220,255));
-        g2.setFont(new Font("Arial",Font.PLAIN,12));
-        g2.drawString("Progress: "+levelProgress+" / "+levelGoal+"   Stars: "+starsCollected+"   Crystals: "+crystalsCollected, 22, 74);
-
-        double ratio = Math.min(1.0, levelProgress/(double)levelGoal);
-        int barX = 22;
-        int barW = (mode==Mode.COOP)?760:360;
-        int barY = 80;
-        g2.setColor(new Color(255,255,255,40));
-        g2.fillRoundRect(barX,barY,barW,10,8,8);
-        g2.setPaint(new GradientPaint(barX,0,new Color(0,210,255),barX+barW,0,new Color(255,215,0)));
-        g2.fillRoundRect(barX,barY,(int)(barW*ratio),10,8,8);
-
-        g2.setColor(new Color(200,220,255));
-        g2.setFont(new Font("Arial",Font.BOLD,13));
-
-        int y = 110;
-        if (sh1) { drawPow(g2,"P1 SHIELD",y,sh1T/(double)sh1Max,powerColor("SHIELD")); y+=26; }
-        if (mg1) { drawPow(g2,"P1 MAGNET",y,mg1T/600.0,powerColor("MAGNET")); y+=26; }
-        if (sp1) { drawPow(g2,"P1 SPEED",y,sp1T/360.0,powerColor("SPEED")); y+=26; }
-        if (db1) { drawPow(g2,"P1 2X",y,db1T/600.0,powerColor("DOUBLE")); y+=26; }
-        if (mode==Mode.COOP){
-            if (sh2) { drawPow(g2,"P2 SHIELD",y,sh2T/600.0,powerColor("SHIELD")); y+=26; }
-            if (mg2) { drawPow(g2,"P2 MAGNET",y,mg2T/600.0,powerColor("MAGNET")); y+=26; }
-            if (sp2) { drawPow(g2,"P2 SPEED",y,sp2T/360.0,powerColor("SPEED")); y+=26; }
-            if (db2) { drawPow(g2,"P2 2X",y,db2T/600.0,powerColor("DOUBLE")); }
-        }
-
-        if (messageTimer>0 && state!=State.LEVEL_INTRO){
-            g2.setFont(new Font("Arial",Font.BOLD,22));
-            int tw = g2.getFontMetrics().stringWidth(message);
-            g2.setColor(new Color(0,0,0,160));
-            g2.drawString(message,(GW-tw)/2+2,GH-68);
-            g2.setColor(Color.YELLOW);
-            g2.drawString(message,(GW-tw)/2,GH-70);
-        }
+        hud.draw(g2);
     }
 
     void drawVersusHUD(Graphics2D g2){
         int half = GH/2;
 
-        g2.setColor(new Color(0,0,0,160));
-        g2.fillRoundRect(10, 8, 360, 74, 16, 16);
+        hudPanel(g2,10,8,360,74);
         for (int i=0;i<3;i++) drawHeart(g2, 22+i*28, 16, 20, i<lives);
         g2.setColor(Color.WHITE);
         g2.setFont(new Font("Arial",Font.BOLD,15));
@@ -2126,8 +2158,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         g2.setPaint(new GradientPaint(22,0,new Color(0,210,255),362,0,new Color(255,215,0)));
         g2.fillRoundRect(22, 64, (int)(340*r1), 8, 6, 6);
 
-        g2.setColor(new Color(0,0,0,160));
-        g2.fillRoundRect(10, half+8, 360, 74, 16, 16);
+        hudPanel(g2,10,half+8,360,74);
         for (int i=0;i<3;i++) drawHeart(g2, 22+i*28, half+16, 20, i<lives2);
         g2.setColor(Color.WHITE);
         g2.setFont(new Font("Arial",Font.BOLD,15));
@@ -2154,7 +2185,20 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
     }
 
-    void drawHeart(Graphics2D g,int x,int y,int s,boolean full){
+        void hudPanel(Graphics2D g2,int x,int y,int w,int h){
+        int arc=Math.min(18,h/2);
+        g2.setPaint(new GradientPaint(0,y,new Color(12,30,92,225),0,y+h,new Color(5,12,50,225)));
+        g2.fillRoundRect(x,y,w,h,arc,arc);
+        g2.setColor(new Color(60,190,255,60)); g2.setStroke(new BasicStroke(5f));
+        g2.drawRoundRect(x,y,w,h,arc,arc);
+        g2.setColor(new Color(90,215,255,235)); g2.setStroke(new BasicStroke(2f));
+        g2.drawRoundRect(x,y,w,h,arc,arc);
+        g2.setColor(new Color(255,255,255,35));
+        g2.drawLine(x+arc/2,y+3,x+w-arc/2,y+3);
+        g2.setStroke(new BasicStroke(1f));
+    }
+
+void drawHeart(Graphics2D g,int x,int y,int s,boolean full){
         Path2D.Double p = new Path2D.Double();
         p.moveTo(x+s/2.0,y+s);
         p.curveTo(x-s*0.3,y+s*0.45,x+s*0.2,y-s*0.25,x+s/2.0,y+s*0.3);
@@ -2166,8 +2210,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void drawPow(Graphics2D g2,String t,int y,double r,Color c){
-        g2.setColor(new Color(0,0,0,150));
-        g2.fillRoundRect(12,y-18,180,24,12,12);
+        hudPanel(g2,12,y-18,180,24);
         g2.setColor(c);
         g2.fillRoundRect(16,y+1,(int)(172*Math.max(0,Math.min(1,r))),3,3,3);
         g2.setFont(new Font("Arial",Font.BOLD,13));
@@ -2236,7 +2279,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         drawSpaceship(g2,0,0,true,p1Suit,p1Visor);
         g2.setTransform(old);
 
-        String[] items = {"PLAY – SOLO","CO-OP & VERSUS","MY ACCOUNT","HOW TO PLAY","LOG OUT"};
+        String[] items = {"PLAY – SOLO","CO-OP & VERSUS","MY ACCOUNT","HOW TO PLAY","AUDIO SETTINGS","LOG OUT"};
         String[] details = {
             "Single-player adventure",
             "Play together or compete",
@@ -2597,91 +2640,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     Rectangle suitSwatch(int i){ return new Rectangle(430+i*60, 180, 48, 48); }
     Rectangle visorSwatch(int i){ return new Rectangle(430+i*60, 295, 48, 48); }
 
-    void drawProfile(Graphics2D g2){
-        g2.setColor(new Color(0,0,20,210));
-        g2.fillRect(0,0,GW,GH);
-        g2.setColor(Color.CYAN);
-        g2.setFont(new Font("Arial",Font.BOLD,36));
-        drawCentered(g2,"CUSTOMIZE YOUR ASTRONAUT", 45);
-
-        drawProfileTab(g2, p1TabRect(), p1Name, profileEditing==1, p1Suit);
-        drawProfileTab(g2, p2TabRect(), p2Name, profileEditing==2, p2Suit);
-
-        int pvX = 100, pvY = 160, pvW = 280, pvH = 300;
-        g2.setColor(new Color(255,255,255,20));
-        g2.fillRoundRect(pvX,pvY,pvW,pvH,20,20);
-        g2.setColor(new Color(0,200,255));
-        g2.setStroke(new BasicStroke(2));
-        g2.drawRoundRect(pvX,pvY,pvW,pvH,20,20);
-        g2.setStroke(new BasicStroke(1));
-
-        Color suit  = (profileEditing==1)?p1Suit :p2Suit;
-        Color visor = (profileEditing==1)?p1Visor:p2Visor;
-
-        AffineTransform old = g2.getTransform();
-        g2.translate(pvX + pvW/2.0 - 72*2.8/2, pvY + 70 + Math.sin(frameCount*0.05)*6);
-        g2.scale(2.8, 2.8);
-        drawSpaceship(g2, 0, 0, true, suit, visor);
-        g2.setTransform(old);
-
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,20));
-        String who = (profileEditing==1?p1Name:p2Name);
-        int wn = g2.getFontMetrics().stringWidth(who);
-        g2.drawString(who, pvX + (pvW-wn)/2, pvY + pvH - 15);
-
-        int rx = 430;
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,18));
-        g2.drawString("PILOT SUIT COLOR  (click one)", rx, 165);
-        for (int i=0;i<SUIT_COLORS.length;i++){
-            Rectangle r = suitSwatch(i);
-            boolean sel = (profileEditing==1) ? (SUIT_COLORS[i].equals(p1Suit)) : (SUIT_COLORS[i].equals(p2Suit));
-            g2.setColor(SUIT_COLORS[i]);
-            g2.fillRoundRect(r.x,r.y,r.width,r.height,10,10);
-            g2.setColor(sel?Color.YELLOW:Color.WHITE);
-            g2.setStroke(new BasicStroke(sel?4f:2f));
-            g2.drawRoundRect(r.x,r.y,r.width,r.height,10,10);
-            g2.setStroke(new BasicStroke(1));
-        }
-
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,18));
-        g2.drawString("COCKPIT GLOW  (click one)", rx, 280);
-        for (int i=0;i<VISOR_COLORS.length;i++){
-            Rectangle r = visorSwatch(i);
-            boolean sel = (profileEditing==1) ? (VISOR_COLORS[i].equals(p1Visor)) : (VISOR_COLORS[i].equals(p2Visor));
-            g2.setColor(VISOR_COLORS[i]);
-            g2.fillRoundRect(r.x,r.y,r.width,r.height,10,10);
-            g2.setColor(sel?Color.YELLOW:Color.WHITE);
-            g2.setStroke(new BasicStroke(sel?4f:2f));
-            g2.drawRoundRect(r.x,r.y,r.width,r.height,10,10);
-            g2.setStroke(new BasicStroke(1));
-        }
-
-        Rectangle nameBtn = nameBtnRect();
-        g2.setPaint(new GradientPaint(nameBtn.x,nameBtn.y,new Color(0,150,200),
-            nameBtn.x,nameBtn.y+nameBtn.height,new Color(0,70,140)));
-        g2.fillRoundRect(nameBtn.x,nameBtn.y,nameBtn.width,nameBtn.height,20,20);
-        g2.setColor(Color.YELLOW);
-        g2.setStroke(new BasicStroke(3));
-        g2.drawRoundRect(nameBtn.x,nameBtn.y,nameBtn.width,nameBtn.height,20,20);
-        g2.setStroke(new BasicStroke(1));
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,20));
-        String nm = "CHANGE NAME";
-        int nmW = g2.getFontMetrics().stringWidth(nm);
-        g2.drawString(nm, nameBtn.x+(nameBtn.width-nmW)/2, nameBtn.y+36);
-
-        g2.setColor(Color.LIGHT_GRAY);
-        g2.setFont(new Font("Arial",Font.PLAIN,13));
-        g2.drawString("Current name: "+(profileEditing==1?p1Name:p2Name), rx, 470);
-        g2.setColor(new Color(180,220,255));
-        g2.setFont(new Font("Arial",Font.PLAIN,12));
-        g2.drawString("Any length allowed.", rx, 490);
-
-        drawBtn(g2, profileOkRect(), "CONFIRM & CONTINUE", true, true);
-    }
+    void drawProfile(Graphics2D g2){ custom.draw(g2); }
 
     void drawProfileTab(Graphics2D g2, Rectangle r, String name, boolean selected, Color suitColor){
         g2.setPaint(new GradientPaint(r.x,r.y,selected?new Color(0,150,210):new Color(25,30,70),
@@ -2793,32 +2752,25 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void drawLevelComplete(Graphics2D g2){
-        g2.setColor(new Color(0,0,20,190));
-        g2.fillRect(0,0,GW,GH);
-        g2.setColor(new Color(90,255,140));
-        g2.setFont(new Font("Arial",Font.BOLD,54));
-        drawCentered(g2,"LEVEL "+level+" COMPLETE!",180);
-
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,22));
-        drawCentered(g2,"Planet bonus: +"+levelBonus,250);
+        LevelCompleteScreen.Results r = new LevelCompleteScreen.Results();
+        r.level = level;
+        r.bonus = levelBonus;
+        r.stars = starsCollected;
+        r.crystals = crystalsCollected;
+        r.revives = reviveCount;
+        r.bestCombo = bestCombo;
+        r.nextPlanet = PLANETS[Math.min(level, MAX_LEVEL-1)];
         if (mode==Mode.SOLO){
-            drawCentered(g2,"Score: "+score,290);
+            r.scoreLabel = "Score"; r.scoreValue = "" + score;
         } else if (mode==Mode.COOP){
-            drawCentered(g2,"Team Score: "+score,290);
+            r.scoreLabel = "Team score"; r.scoreValue = "" + score;
         } else {
-            drawCentered(g2,p1Name+": "+score+"     "+p2Name+": "+score2,290);
+            r.scoreLabel = "Scores"; r.scoreValue = p1Name + " " + score + "  |  " + p2Name + " " + score2;
         }
-        drawCentered(g2,"Stars: "+starsCollected+"     Crystals: "+crystalsCollected,330);
-        drawCentered(g2,"Revives used: "+reviveCount+"     Best combo: x"+bestCombo,370);
-
-        g2.setColor(new Color(255,215,0));
-        drawCentered(g2,"PORTAL OPENED -> NEXT: "+PLANETS[Math.min(level,MAX_LEVEL-1)],430);
-        if ((frameCount/25)%2==0){
-            g2.setColor(Color.CYAN);
-            g2.setFont(new Font("Arial",Font.BOLD,22));
-            drawCentered(g2,"Press ENTER or click to continue",500);
-        }
+        // The planet's puzzle piece: it flies in when this clear won it, and sits in its slot on replays.
+        r.fragment = StoryPlanet.values()[level-1];
+        r.fragmentNew = pendingStory == r.fragment;
+        LevelCompleteScreen.draw(g2, GW, GH, r, resultFrame, levelAnnounce);
     }
 
     void drawGameOver(Graphics2D g2){
@@ -2925,7 +2877,8 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         if (isFormState()){ handleFormKey(e); return; }
         int k = e.getKeyCode();
         if (astronautDialogue.isPlaying()){
-            if (k != KeyEvent.VK_M) astronautDialogue.advance();
+            if (k == KeyEvent.VK_ESCAPE) astronautDialogue.dismiss();
+            else if (k != KeyEvent.VK_M) astronautDialogue.advance();
             return;
         }
 
@@ -2949,6 +2902,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 else if (k==KeyEvent.VK_DOWN||k==KeyEvent.VK_S){ menuIndex=(menuIndex+1)%MENU_ITEMS; SoundFX.play(SoundFX.click); }
                 else if (confirm) activateMenu(menuIndex);
                 break;
+            case AUDIO:
+                audioScreen.key(k);
+                break;
             case MODE_SELECT:
                 if (k==KeyEvent.VK_UP||k==KeyEvent.VK_W){ menuIndex=(menuIndex+2)%3; SoundFX.play(SoundFX.click); }
                 else if (k==KeyEvent.VK_DOWN||k==KeyEvent.VK_S){ menuIndex=(menuIndex+1)%3; SoundFX.play(SoundFX.click); }
@@ -2968,7 +2924,10 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 break;
             case PROFILE:
                 if (k==KeyEvent.VK_TAB){ profileEditing = (profileEditing==1)?2:1; SoundFX.play(SoundFX.click); }
-                else if (k==KeyEvent.VK_ESCAPE||confirm) closeProfile();
+                else if (k==KeyEvent.VK_ESCAPE) custom.back();
+                else if (confirm) closeProfile();
+                else if (k==KeyEvent.VK_LEFT) custom.nextTab(-1);
+                else if (k==KeyEvent.VK_RIGHT) custom.nextTab(1);
                 else if (k==KeyEvent.VK_N){ renameCurrentPlayer(); }
                 break;
             case ACCOUNT:
@@ -3002,14 +2961,15 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 if (k>=KeyEvent.VK_1 && k<=KeyEvent.VK_4) chooseAnswer(answerChoices[k-KeyEvent.VK_1]);
                 break;
             case LEVEL_COMPLETE:
-                if (confirm) startLevel(level+1);
+                if (confirm) advanceLevelComplete();
                 break;
             case GAME_OVER:
                 if (confirm) startGame(level);
                 else if (k==KeyEvent.VK_ESCAPE) goMenu();
                 break;
             case VICTORY:
-                if (confirm||k==KeyEvent.VK_ESCAPE) goMenu();
+                if (k==KeyEvent.VK_ESCAPE) goMenu();
+                else if (confirm) advanceVictory();
                 break;
             default: break;
         }
@@ -3037,21 +2997,20 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     void activateMenu(int idx){
-        SoundFX.play(SoundFX.click);
+        SoundFX.play(SoundFX.select);
         switch (idx){
-            case 0:
-                goSoloHub();
-                break;
+            case 0: goSoloHub(); break;
             case 1: menuIndex=0; state=State.MODE_SELECT; break;
             case 2: openAccount(); break;
             case 3: state=State.HOWTO; break;
+            case 4: state=State.AUDIO; audioScreen.open(); break;
             default: doLogout(); break;
         }
     }
 
     void chooseMode(){
-        SoundFX.play(SoundFX.click);
-        if (menuIndex==2){ profileEditing=1; state=State.PROFILE; return; }
+        SoundFX.play(SoundFX.select);
+        if (menuIndex==2){ custom.open(); state=State.PROFILE; return; }
         mode=(menuIndex==0)?Mode.COOP:Mode.VERSUS;
         updateTopPanelVisibility();
         startGame(1);
@@ -3073,12 +3032,14 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     // ============ MOUSE ============
     @Override public void mouseMoved(MouseEvent e){
         Point p = e.getPoint();
+        if (astronautDialogue.isPlaying()) return;   // no hover on the menu behind a story scene
+        if (state==State.PROFILE) custom.hover(p);
         if (state==State.AUTH) authArt.hover(p);
         else if (getCursor().getType()!=Cursor.DEFAULT_CURSOR) setCursor(Cursor.getDefaultCursor());
         if (state==State.MENU){
             for (int i=0;i<MENU_ITEMS;i++) if (menuRect(i).contains(p)) menuIndex=i;
         } else if (state==State.ACCOUNT){
-            for (int i=0;i<ACCT_BTNS.length;i++) if (acctBtnRect(i).contains(p)) menuIndex=i;
+            accountScreen.hover(p);
         } else if (state==State.MODE_SELECT){
             for (int i=0;i<3;i++) if (modeRect(i).contains(p)) menuIndex=i;
         } else if (state==State.SOLO_LEVELS || state==State.LEVELS){
@@ -3097,10 +3058,13 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case INTRO: goMenu(); break;
             case AUTH: case ACCOUNT_FORM: formMouse(p); break;
             case ACCOUNT:
-                for (int i=0;i<ACCT_BTNS.length;i++) if (acctBtnRect(i).contains(p)){ menuIndex=i; activateAccountButton(i); break; }
+                accountScreen.click(p);
                 break;
             case MENU:
                 for (int i=0;i<MENU_ITEMS;i++) if (menuRect(i).contains(p)){ menuIndex=i; activateMenu(i); break; }
+                break;
+            case AUDIO:
+                audioScreen.click(p);
                 break;
             case MODE_SELECT:
                 if (backRect().contains(p)){ state=State.MENU; menuIndex=1; SoundFX.play(SoundFX.click); break; }
@@ -3119,28 +3083,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 }
                 break;
             case PROFILE:
-                if (profileOkRect().contains(p)){ closeProfile(); break; }
-                if (p1TabRect().contains(p)){ profileEditing=1; SoundFX.play(SoundFX.click); break; }
-                if (p2TabRect().contains(p)){ profileEditing=2; SoundFX.play(SoundFX.click); break; }
-                if (nameBtnRect().contains(p)){ renameCurrentPlayer(); break; }
-                for (int i=0;i<SUIT_COLORS.length;i++){
-                    if (suitSwatch(i).contains(p)){
-                        if (profileEditing==1) p1Suit = SUIT_COLORS[i];
-                        else                   p2Suit = SUIT_COLORS[i];
-                        save();
-                        SoundFX.play(SoundFX.click);
-                        break;
-                    }
-                }
-                for (int i=0;i<VISOR_COLORS.length;i++){
-                    if (visorSwatch(i).contains(p)){
-                        if (profileEditing==1) p1Visor = VISOR_COLORS[i];
-                        else                   p2Visor = VISOR_COLORS[i];
-                        save();
-                        SoundFX.play(SoundFX.click);
-                        break;
-                    }
-                }
+                custom.mouse(p);
                 break;
             case HOWTO:
                 if (howToBackRect().contains(p)){ state=State.MENU; menuIndex=3; SoundFX.play(SoundFX.click); }
@@ -3155,9 +3098,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                     }
                 }
                 break;
-            case LEVEL_COMPLETE: startLevel(level+1); break;
+            case LEVEL_COMPLETE: advanceLevelComplete(); break;
             case GAME_OVER: startGame(level); break;
-            case VICTORY: goMenu(); break;
+            case VICTORY: advanceVictory(); break;
             default: break;
         }
     }
@@ -3186,7 +3129,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     boolean registerTab = false;
     String formError = "", formInfo = "", acctInfo = "";
     FormKind formKind = FormKind.EDIT_NAME;
-    static final String[] ACCT_BTNS = {"EDIT DISPLAY NAME","CHANGE PASSWORD","DELETE ACCOUNT","LOG OUT","BACK"};
+    static final String[] ACCT_BTNS = AccountScreen.BTNS;
 
     boolean isFormState(){ return state==State.AUTH || state==State.ACCOUNT_FORM; }
     String fv(int i){ return fields.get(i).value.toString(); }
@@ -3237,6 +3180,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         p1Suit = new Color(account.getSuitRGB(), true);
         p1Visor = new Color(account.getVisorRGB(), true);
         highScore = account.getHighScore();
+        loadLooks();
         unlockedLevel = account.getUnlockedLevel();
         levelCursor = unlockedLevel;
         starsCollected = crystalsCollected = starsReported = 0;
@@ -3288,6 +3232,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         syncAccount();
         accounts.logout();
         account = null;
+        loadLooks();
         bindStory();
         formInfo = "You have been logged out.";
         registerTab = false;
@@ -3298,6 +3243,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     void openAccount(){
         state = State.ACCOUNT;
         acctInfo = "";
+        accountScreen.open();
         menuIndex = account.canSaveProgress() ? 0 : 3;
     }
 
@@ -3311,6 +3257,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             case 1: openForm(FormKind.CHANGE_PASS); break;
             case 2: openForm(FormKind.DELETE); break;
             case 3: doLogout(); break;
+            case AccountScreen.BTN_SAVE: accountScreen.save(); break;
             default: state = State.MENU; menuIndex = 2; break;
         }
     }
@@ -3348,7 +3295,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                     accounts.deleteCurrent(fv(0));
                     account = null;
                     bindStory();
-                    p1Name = "PLAYER 1"; p1Suit = SUIT_COLORS[0]; p1Visor = VISOR_COLORS[0];
+                    p1Name = "PLAYER 1"; p1Suit = SUIT_COLORS[0]; p1Visor = VISOR_COLORS[0]; look1 = PlayerLook.defaults(1);
                     highScore = 0; unlockedLevel = 1;
                     formInfo = "Your account was deleted."; registerTab = false;
                     SoundFX.play(SoundFX.gameOver);
@@ -3443,7 +3390,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     Rectangle authGuestRect(){ return authArt.secondaryRect(); }
     Rectangle formOkRect(){ return new Rectangle(GW/2-210, fieldTop()+fields.size()*68+4, 200, 46); }
     Rectangle formCancelRect(){ return new Rectangle(GW/2+10, fieldTop()+fields.size()*68+4, 200, 46); }
-    Rectangle acctBtnRect(int i){ return new Rectangle(640, 150+i*68, 360, 54); }
+    Rectangle acctBtnRect(int i){ return AccountScreen.btnRect(i); }
 
     // ---------- drawing ----------
     void drawField(Graphics2D g2, Rectangle r, InputField f, boolean focus){
@@ -3474,70 +3421,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
 
     void drawAuth(Graphics2D g2){ authArt.draw(g2); }
 
-    void drawAccount(Graphics2D g2){
-        g2.setColor(new Color(0,0,20,200));
-        g2.fillRect(0,0,GW,GH);
-        g2.setColor(Color.CYAN);
-        g2.setFont(new Font("Arial",Font.BOLD,38));
-        drawCentered(g2,"MY ACCOUNT",60);
-
-        g2.setColor(new Color(255,255,255,18));
-        g2.fillRoundRect(60,95,540,470,24,24);
-        g2.setColor(new Color(0,200,255));
-        g2.setStroke(new BasicStroke(2));
-        g2.drawRoundRect(60,95,540,470,24,24);
-        g2.setStroke(new BasicStroke(1));
-
-        AffineTransform old = g2.getTransform();
-        g2.translate(95, 140);
-        g2.scale(2.0, 2.0);
-        drawAstronaut(g2, 0, 0, true, new Color(account.getSuitRGB(), true), new Color(account.getVisorRGB(), true));
-        g2.setTransform(old);
-
-        g2.setColor(Color.WHITE);
-        g2.setFont(new Font("Arial",Font.BOLD,28));
-        g2.drawString(account.getDisplayName(), 280, 170);
-        g2.setColor(new Color(255,215,0));
-        g2.setFont(new Font("Arial",Font.BOLD,17));
-        g2.drawString(account.getRankTitle().toUpperCase(), 280, 198);
-
-        String[][] rows = {
-            {"USERNAME", account.canSaveProgress() ? account.getUsername() : "-"},
-            {"ACCOUNT TYPE", account.getRole()},
-            {"MEMBER SINCE", account.canSaveProgress() ? account.getCreatedText() : "-"},
-            {"LAST LOGIN", account.canSaveProgress() ? account.getLastLoginText() : "-"},
-            {"BEST SCORE", "" + Math.max(highScore, account.getHighScore())},
-            {"LEVELS UNLOCKED", Math.max(unlockedLevel, account.getUnlockedLevel()) + " / " + MAX_LEVEL},
-            {"GAMES PLAYED", "" + account.getGamesPlayed()},
-            {"STARS COLLECTED", "" + (account.getTotalStars() + Math.max(0, starsCollected - starsReported))}
-        };
-        for (int i=0;i<rows.length;i++){
-            int y = 260 + i*32;
-            g2.setFont(new Font("Arial",Font.BOLD,13));
-            g2.setColor(new Color(150,210,255));
-            g2.drawString(rows[i][0], 95, y);
-            g2.setFont(new Font("Arial",Font.PLAIN,16));
-            g2.setColor(Color.WHITE);
-            g2.drawString(rows[i][1], 280, y);
-        }
-
-        for (int i=0;i<ACCT_BTNS.length;i++){
-            String label = ACCT_BTNS[i];
-            if (i==3 && !account.canSaveProgress()) label = "EXIT GUEST SESSION";
-            Rectangle r = acctBtnRect(i);
-            drawBtn(g2, r, label, i==menuIndex && acctBtnEnabled(i), acctBtnEnabled(i));
-        }
-        g2.setFont(new Font("Arial",Font.PLAIN,14));
-        if (!account.canSaveProgress()){
-            g2.setColor(new Color(255,200,120));
-            g2.drawString("Guest progress is not saved.", 640, 520);
-            g2.drawString("Log out and register to keep your scores.", 640, 540);
-        } else if (!acctInfo.isEmpty()){
-            g2.setColor(new Color(130,255,160));
-            g2.setFont(new Font("Arial",Font.BOLD,15));
-            g2.drawString(acctInfo, 640, 530);
-        }
-    }
+    void drawAccount(Graphics2D g2){ accountScreen.draw(g2); }
 
     void drawAccountForm(Graphics2D g2){
         g2.setColor(new Color(0,0,20,215));
@@ -3613,12 +3497,20 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         @Override int offscreenX(){ return -50; }
         @Override Rectangle bounds(){ return new Rectangle(x,y,24,24); }
         @Override void draw(Graphics2D g){
-            g.setColor(new Color(255,255,0,50));
-            g.fillOval(x-6,y-6,36,36);
-            g.setColor(Color.YELLOW);
+            float pulse=0.85f+0.15f*(float)Math.sin(frameCount*0.12+x*0.05);
+            g.setPaint(new RadialGradientPaint(x+12f,y+12f,26f*pulse,new float[]{0f,0.45f,1f},
+                new Color[]{new Color(255,235,120,210),new Color(255,190,40,90),new Color(255,160,0,0)}));
+            g.fillOval(x-14,y-14,52,52);
             int[] xs={x+12,x+16,x+24,x+18,x+20,x+12,x+4,x+6,x,x+8};
             int[] ys={y,y+8,y+9,y+14,y+23,y+18,y+23,y+14,y+9,y+8};
+            g.setPaint(new GradientPaint(x,y,new Color(255,248,160),x,y+24,new Color(255,196,20)));
             g.fillPolygon(xs,ys,xs.length);
+            g.setColor(new Color(150,80,0));
+            g.setStroke(new BasicStroke(1.8f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            g.drawPolygon(xs,ys,xs.length);
+            g.setStroke(new BasicStroke(1));
+            g.setColor(new Color(255,255,255,210));
+            g.fillOval(x+9,y+6,5,4);
         }
     }
 
@@ -3629,14 +3521,19 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         @Override int offscreenX(){ return -50; }
         @Override Rectangle bounds(){ return new Rectangle(x,y,22,32); }
         @Override void draw(Graphics2D g){
-            g.setColor(new Color(80,230,255,60));
-            g.fillOval(x-8,y-6,38,44);
-            g.setPaint(new GradientPaint(x,y,new Color(200,255,255),x+22,y+32,new Color(30,150,220)));
+            g.setPaint(new RadialGradientPaint(x+11f,y+16f,28f,new float[]{0f,0.5f,1f},
+                new Color[]{new Color(150,255,255,190),new Color(80,230,255,80),new Color(80,230,255,0)}));
+            g.fillOval(x-17,y-12,56,56);
+            g.setPaint(new GradientPaint(x,y,new Color(215,255,255),x+22,y+32,new Color(30,150,220)));
             int[] xs={x+11,x+22,x+16,x+6,x};
             int[] ys={y,y+12,y+32,y+25,y+10};
             g.fillPolygon(xs,ys,5);
-            g.setColor(new Color(255,255,255,180));
-            g.drawLine(x+11,y,x+11,y+28);
+            g.setColor(new Color(10,60,130));
+            g.setStroke(new BasicStroke(1.8f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            g.drawPolygon(xs,ys,5);
+            g.setStroke(new BasicStroke(1));
+            g.setColor(new Color(255,255,255,190));
+            g.drawLine(x+11,y+2,x+11,y+26);
         }
     }
 
@@ -3698,7 +3595,10 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         void update(){ x+=16; }
         Rectangle bounds(){ return new Rectangle((int)x,(int)y-1,26,8); }
         void draw(Graphics2D g){
+            g.setColor(new Color(8,6,24,140));
+            g.fillRoundRect((int)x-4,(int)y-4,36,14,10,10);
             Color c=Color.CYAN;
+            g.setColor(new Color(10,20,70,115)); g.fillRoundRect((int)x-3,(int)y-3,34,12,10,10);
             g.setColor(new Color(c.getRed(),c.getGreen(),c.getBlue(),60));
             g.fillRoundRect((int)x-8,(int)y-5,42,18,8,8);
             g.setColor(c.brighter());
@@ -3720,6 +3620,9 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         boolean off(){ return dead || x<-50 || x>GW+60 || y<-50 || y>GH+50; }
         Rectangle bounds(){ return new Rectangle((int)x-radius+3,(int)y-radius+3,2*radius-6,2*radius-6); }
         void draw(Graphics2D g){
+            g.setColor(new Color(8,6,24,150));
+            g.fillOval((int)x-radius-4,(int)y-radius-4,radius*2+8,radius*2+8);
+            g.setColor(new Color(10,20,70,120)); g.fillOval((int)x-radius-3,(int)y-radius-3,radius*2+6,radius*2+6);
             g.setColor(new Color(color.getRed(),color.getGreen(),color.getBlue(),75));
             g.fillOval((int)x-radius,(int)y-radius,radius*2,radius*2);
             g.setPaint(new RadialGradientPaint((float)x,(float)y,radius*1.6f,new float[]{0f,0.5f,1f},
@@ -3757,7 +3660,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         void hit(int damage){
             if (state!=1) return;
             hp-=damage; flash=4;
-            if (age%4==0) SoundFX.play(SoundFX.crash);
+            SoundFX.play(SoundFX.hit);
             if (hp<=0){ hp=0; die(); }
         }
         void die(){
@@ -3780,7 +3683,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 double shotAngle=angle+(i-(count-1)/2.0)*spread;
                 enemyShots.add(new EnemyShot(sx,sy,Math.cos(shotAngle)*speed,Math.sin(shotAngle)*speed,radius,color));
             }
-            SoundFX.play(SoundFX.alarm);
+            SoundFX.play(SoundFX.enemyShot);
         }
         void fan(int count,double speed){
             double sx=x+30,sy=y+size/2.0,step=1.9/(count-1);
@@ -3865,15 +3768,16 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         }
         void finish(){
             if(planet){
-                planetBossDefeated=true;
+                planetBossDefeated=true; countGuardian();
                 addScore1(1000+bossLevel*200);
                 completeLevel();
             } else {
                 checkpointBossDefeated=true; bossGap=150;
+                countGuardian();
                 int bonus=250+bossLevel*50;
                 addScore1(bonus);
-                if(lives<3) lives++;
-                if(mode==Mode.COOP && lives2<3) lives2++;
+                if(p1Alive && lives<3) lives++;
+                if(mode==Mode.COOP && p2Alive && lives2<3) lives2++;
                 for(int i=0;i<6;i++){
                     int sy=(int)(y+size/2.0)+(int)(Math.sin(i*0.9)*40);
                     stars.add(new Star(GW+20+i*44,Math.max(80,Math.min(GH-130,sy))));
@@ -3883,46 +3787,16 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                 setMsg("CHECKPOINT CLEARED!  +"+bonus+"   +1 HEART   STAR SHOWER!",200);
                 SoundFX.play(SoundFX.levelUp);
                 activeBoss=null;
+                SoundFX.playMusic("game");
                 enemyShots.clear();
             }
         }
         void draw(Graphics2D g){
             int bx=(int)x,by=(int)y;
-            if(planet){
-                g.setColor(new Color(color.getRed(),color.getGreen(),color.getBlue(),60));
-                g.fillOval(bx-20,by-20,size+40,size+40);
-                Planet3D body=new Planet3D(x,by,size,PLANETS[bossLevel-1],0.9);
-                body.draw(g);
-                int eyeY=by+size/3,eyeW=size/5;
-                g.setColor(new Color(255,235,100));
-                g.fillOval(bx+size/5,eyeY,eyeW,eyeW/2);
-                g.fillOval(bx+size*3/5,eyeY,eyeW,eyeW/2);
-                g.setColor(new Color(30,10,20));
-                g.fillArc(bx+size/3,by+size*2/3,size/3,size/5,180,180);
-            } else {
-                int wiggle=(int)(Math.sin(age*0.12)*7);
-                g.setColor(new Color(color.getRed(),color.getGreen(),color.getBlue(),55));
-                g.fillOval(bx-22,by-20,size+44,size+40);
-                g.setStroke(new BasicStroke(7,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
-                g.setColor(color.darker());
-                g.drawLine(bx+size/4,by+size*2/3,bx+8,by+size+wiggle);
-                g.drawLine(bx+size*3/4,by+size*2/3,bx+size-8,by+size-wiggle);
-                g.setStroke(new BasicStroke(1));
-                g.setPaint(new RadialGradientPaint(bx+size*0.35f,by+size*0.3f,size*0.8f,
-                    new float[]{0f,1f},new Color[]{color.brighter(),color.darker()}));
-                g.fillOval(bx,by,size,size);
-                g.setColor(new Color(255,245,210));
-                g.fillOval(bx+size/7,by+size/3,size/4,size/4);
-                g.fillOval(bx+size*4/7,by+size/3,size/4,size/4);
-                g.setColor(new Color(40,25,55));
-                g.fillOval(bx+size/7+size/6,by+size/3+size/12,size/12,size/8);
-                g.fillOval(bx+size*4/7+size/6,by+size/3+size/12,size/12,size/8);
-                g.setColor(new Color(45,35,65));
-                g.fillRoundRect(bx+size/3,by+size*2/3,size/3,size/8,12,12);
-            }
+            BossArt.draw(g,bossLevel,planet,bx,by,size,age,phase(),hp/(double)maxHp,state,color);
             if(flash>0){
-                g.setColor(new Color(255,255,255,Math.min(190,flash*13)));
-                g.fillOval(bx,by,size,size);
+                g.setColor(new Color(255,255,255,Math.min(150,flash*11)));
+                g.fillOval(bx+6,by+6,size-12,size-12);
             }
         }
     }
@@ -4029,7 +3903,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     }
 
     class Particle {
-        double x,y,vx,vy,ay; int life,maxLife,size; Color color;
+        double x,y,vx,vy,ay; int life,maxLife,size,shape; Color color;
         Particle(double x,double y,double vx,double vy,double ay,int life,Color c,int s){
             this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.ay=ay;
             this.life=life; this.maxLife=life; this.color=c; this.size=s;
@@ -4038,7 +3912,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
         void draw(Graphics2D g){
             int a=Math.max(0,Math.min(255,255*life/maxLife));
             g.setColor(new Color(color.getRed(),color.getGreen(),color.getBlue(),a));
-            g.fillOval((int)x,(int)y,size,size);
+            PlayerLook.drawParticle(g, shape, x, y, size, vx, vy);
         }
     }
 
@@ -4050,355 +3924,6 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
     class Nebula {
         double x,y; int r;
         Nebula(double x,double y,int r){ this.x=x; this.y=y; this.r=r; }
-    }
-
-    // ============================================================
-    // SOUND ENGINE
-    // ============================================================
-    static class SoundFX {
-        static boolean enabled = true;
-        static final float RATE = 22050f;
-        static final AudioFormat FMT = new AudioFormat(RATE, 16, 1, true, false);
-        static final Random RNG = new Random();
-
-        static byte[] click, collect, crystal, powerup, crash, alarm, tick, revive, wrong, gameOver, levelUp, swoosh, boom;
-        static byte[] menuMusic, gameMusic;
-        static Clip musicClip;
-        static String currentTrack = "menu";
-
-        static void init(){
-            try {
-                click    = bytes(sine(720, 900, 0.05, 0.22, 0.5));
-                collect  = bytes(concat(chime(523, 0.06, 0.28), chime(784, 0.11, 0.28)));
-                crystal  = bytes(concat(chime(784, 0.05, 0.22), chime(988, 0.05, 0.22), chime(1319, 0.14, 0.26)));
-                powerup  = bytes(concat(chime(523, 0.07, 0.25), chime(659, 0.07, 0.25), chime(784, 0.07, 0.25), chime(1047, 0.18, 0.28)));
-                crash    = bytes(mix(sine(140, 55, 0.42, 0.55, 1.6), noiseBurst(0.20, 0.18, 0.08)));
-                alarm    = bytes(concat(chime(740, 0.16, 0.30), chime(587, 0.22, 0.30)));
-                tick     = bytes(sine(1100, 1100, 0.05, 0.28, 0.6));
-                revive   = bytes(mix(sweep(220, 1320, 0.55, 0.30, 1.2),
-                                     concat(chime(659, 0.05, 0.18), chime(988, 0.05, 0.18), chime(1319, 0.22, 0.22))));
-                wrong    = bytes(concat(chime(440, 0.16, 0.30), chime(330, 0.30, 0.30)));
-                gameOver = bytes(concat(chime(440, 0.22, 0.28), chime(349, 0.22, 0.28),
-                                        chime(311, 0.22, 0.28), chime(262, 0.55, 0.30)));
-                levelUp  = bytes(concat(chime(523, 0.09, 0.25), chime(659, 0.09, 0.25),
-                                        chime(784, 0.09, 0.25), chime(1047, 0.16, 0.28),
-                                        chime(1319, 0.32, 0.28)));
-                swoosh   = bytes(makeSwoosh(1.6, 0.55));
-                boom     = bytes(mix(sine(80, 35, 0.75, 0.55, 1.8), noiseBurst(0.60, 0.30, 0.15)));
-                menuMusic = bytes(buildMenuMusic());
-                gameMusic = bytes(buildGameMusic());
-            } catch (Throwable t){ enabled = false; }
-        }
-
-        static float[] sine(double f0, double f1, double dur, double vol, double decay){
-            int n = (int)(dur * RATE);
-            float[] b = new float[n];
-            double phase = 0;
-            for (int i = 0; i < n; i++){
-                double t = i / (double)RATE;
-                double p = i / (double)n;
-                double f = f0 + (f1 - f0) * p;
-                phase += 2 * Math.PI * f / RATE;
-                double attack = Math.min(1.0, t / 0.008);
-                double release = Math.pow(1 - p, decay);
-                b[i] = (float)(Math.sin(phase) * attack * release * vol);
-            }
-            return b;
-        }
-
-        static float[] chime(double freq, double dur, double vol){
-            int n = (int)(dur * RATE);
-            float[] b = new float[n];
-            for (int i = 0; i < n; i++){
-                double t = i / (double)RATE;
-                double p = i / (double)n;
-                double attack = Math.min(1.0, t / 0.006);
-                double release = Math.pow(1 - p, 1.8);
-                double s =
-                    1.00 * Math.sin(2 * Math.PI * freq       * t) +
-                    0.28 * Math.sin(2 * Math.PI * freq * 2.0 * t) +
-                    0.08 * Math.sin(2 * Math.PI * freq * 3.0 * t);
-                b[i] = (float)(s * attack * release * vol);
-            }
-            return b;
-        }
-
-        static float[] sweep(double f0, double f1, double dur, double vol, double decay){
-            int n = (int)(dur * RATE);
-            float[] b = new float[n];
-            double phase = 0;
-            for (int i = 0; i < n; i++){
-                double t = i / (double)RATE;
-                double p = i / (double)n;
-                double f = f0 + (f1 - f0) * (1 - Math.pow(1 - p, 2));
-                phase += 2 * Math.PI * f / RATE;
-                double env = Math.min(1.0, t / 0.01) * Math.pow(1 - p, decay);
-                b[i] = (float)(Math.sin(phase) * env * vol);
-            }
-            return b;
-        }
-
-        static float[] noiseBurst(double dur, double vol, double cutoff){
-            int n = (int)(dur * RATE);
-            float[] b = new float[n];
-            double lp = 0;
-            double alpha = Math.max(0.01, Math.min(0.9, cutoff * 4));
-            for (int i = 0; i < n; i++){
-                double p = i / (double)n;
-                double raw = RNG.nextDouble() * 2 - 1;
-                lp += alpha * (raw - lp);
-                double env = Math.pow(1 - p, 2.2) * Math.min(1.0, i / (RATE * 0.005));
-                b[i] = (float)(lp * env * vol);
-            }
-            return b;
-        }
-
-        static float[] makeSwoosh(double dur, double vol){
-            int n = (int)(dur * RATE);
-            float[] b = new float[n];
-            double phase = 0;
-            double lp = 0;
-            for (int i = 0; i < n; i++){
-                double p = i / (double)n;
-                double f = 90 + p * p * 700;
-                phase += 2 * Math.PI * f / RATE;
-                double raw = RNG.nextDouble() * 2 - 1;
-                lp += 0.06 * (raw - lp);
-                double env = Math.sin(Math.PI * p) * Math.pow(1 - p, 0.4);
-                b[i] = (float)((Math.sin(phase) * 0.55 + lp * 2.4) * env * vol);
-            }
-            return b;
-        }
-
-        static float[] reverb(float[] src, double delaySec, double decay){
-            int delay = (int)(delaySec * RATE);
-            float[] out = Arrays.copyOf(src, src.length + delay * 3);
-            for (int i = 0; i < src.length; i++){
-                double d1 = src[i] * decay;
-                double d2 = src[i] * decay * decay;
-                double d3 = src[i] * decay * decay * decay;
-                if (i + delay     < out.length) out[i + delay]     += (float)d1;
-                if (i + delay * 2 < out.length) out[i + delay * 2] += (float)d2;
-                if (i + delay * 3 < out.length) out[i + delay * 3] += (float)d3;
-            }
-            float peak = 0.0001f;
-            for (float v : out) if (Math.abs(v) > peak) peak = Math.abs(v);
-            if (peak > 0.9f){
-                float k = 0.9f / peak;
-                for (int i = 0; i < out.length; i++) out[i] *= k;
-            }
-            return out;
-        }
-
-        static float[] concat(float[]... parts){
-            int total = 0;
-            for (float[] p : parts) total += p.length;
-            float[] out = new float[total];
-            int pos = 0;
-            for (float[] p : parts){ System.arraycopy(p, 0, out, pos, p.length); pos += p.length; }
-            return out;
-        }
-
-        static float[] mix(float[] a, float[] b){
-            float[] out = new float[Math.max(a.length, b.length)];
-            for (int i = 0; i < a.length; i++) out[i] += a[i];
-            for (int i = 0; i < b.length; i++) out[i] += b[i];
-            return out;
-        }
-
-        static void addAt(float[] dst, float[] src, int off){
-            for (int i = 0; i < src.length && off + i < dst.length; i++) dst[off + i] += src[i];
-        }
-
-        static byte[] bytes(float[] s){
-            byte[] out = new byte[s.length * 2];
-            for (int i = 0; i < s.length; i++){
-                float v = Math.max(-1f, Math.min(1f, s[i]));
-                short sh = (short)(v * 32000);
-                out[i*2]     = (byte)(sh & 0xFF);
-                out[i*2 + 1] = (byte)((sh >> 8) & 0xFF);
-            }
-            return out;
-        }
-
-        static double freq(int midi){ return 440.0 * Math.pow(2, (midi - 69) / 12.0); }
-
-        static float[] buildMenuMusic(){
-            double bpm = 66;
-            double beat = 60.0 / bpm;
-            int beatSamples = (int)(beat * RATE);
-            int bars = 4;
-            int samplesPerBar = beatSamples * 4;
-            float[] track = new float[samplesPerBar * bars];
-
-            int[][] chords = {
-                {57, 60, 64, 69},
-                {53, 57, 60, 65},
-                {60, 64, 67, 72},
-                {55, 59, 62, 67}
-            };
-            int[] arpPattern = {0, 2, 3, 2, 1, 2, 3, 2};
-
-            for (int bar = 0; bar < bars; bar++){
-                int[] chord = chords[bar];
-                int barStart = bar * samplesPerBar;
-
-                for (int note : chord){
-                    float[] p1 = pad(freq(note), samplesPerBar / (double)RATE, 0.05);
-                    addAt(track, p1, barStart);
-                    float[] p2 = pad(freq(note) * 1.003, samplesPerBar / (double)RATE, 0.04);
-                    addAt(track, p2, barStart);
-                }
-
-                double eighth = beat / 2.0;
-                int eighthSamples = (int)(eighth * RATE);
-                for (int step = 0; step < 8; step++){
-                    int midi = chord[arpPattern[step]] + 12;
-                    int start = barStart + step * eighthSamples;
-                    float[] note = chime(freq(midi), eighth * 1.1, 0.10);
-                    addAt(track, note, start);
-                }
-
-                float[] bass = sine(freq(chord[0] - 12), freq(chord[0] - 12),
-                    samplesPerBar / (double)RATE, 0.10, 0.6);
-                addAt(track, bass, barStart);
-            }
-            return reverb(track, 0.28, 0.28);
-        }
-
-        static float[] buildGameMusic(){
-            double bpm = 118;
-            double beat = 60.0 / bpm;
-            int beatSamples = (int)(beat * RATE);
-            int bars = 4;
-            int samplesPerBar = beatSamples * 4;
-            float[] track = new float[samplesPerBar * bars];
-
-            int[][] chords = {
-                {57, 60, 64, 69},
-                {53, 57, 60, 65},
-                {60, 64, 67, 72},
-                {55, 59, 62, 67}
-            };
-            int[] arpPattern = {0, 2, 3, 2, 1, 2, 3, 2};
-
-            for (int bar = 0; bar < bars; bar++){
-                int[] chord = chords[bar];
-                int barStart = bar * samplesPerBar;
-
-                double eighth = beat / 2.0;
-                int eighthSamples = (int)(eighth * RATE);
-                for (int step = 0; step < 8; step++){
-                    int midi = chord[arpPattern[step]] + 12;
-                    int start = barStart + step * eighthSamples;
-                    float[] note = chime(freq(midi), eighth * 0.9, 0.09);
-                    addAt(track, note, start);
-                }
-
-                float[] b1 = sine(freq(chord[0] - 12), freq(chord[0] - 12), beat * 1.7, 0.18, 1.4);
-                addAt(track, b1, barStart);
-                float[] b2 = sine(freq(chord[0] - 5), freq(chord[0] - 5), beat * 1.7, 0.14, 1.4);
-                addAt(track, b2, barStart + beatSamples * 2);
-
-                addAt(track, kick(0.18), barStart);
-                addAt(track, kick(0.14), barStart + beatSamples * 2);
-
-                for (int b = 0; b < 4; b++){
-                    addAt(track, hat(0.04), barStart + b * beatSamples);
-                }
-            }
-            return reverb(track, 0.18, 0.18);
-        }
-
-        static float[] pad(double freq, double dur, double vol){
-            int n = (int)(dur * RATE);
-            float[] b = new float[n];
-            for (int i = 0; i < n; i++){
-                double t = i / (double)RATE;
-                double p = i / (double)n;
-                double attack = Math.min(1.0, t / 0.25);
-                double release = Math.min(1.0, (1 - p) / 0.25);
-                double env = attack * release;
-                double s =
-                    1.00 * Math.sin(2 * Math.PI * freq       * t) +
-                    0.35 * Math.sin(2 * Math.PI * freq * 2.0 * t) +
-                    0.15 * Math.sin(2 * Math.PI * freq * 3.0 * t);
-                b[i] = (float)(s * env * vol);
-            }
-            return b;
-        }
-
-        static float[] kick(double vol){
-            int n = (int)(0.14 * RATE);
-            float[] b = new float[n];
-            double phase = 0;
-            for (int i = 0; i < n; i++){
-                double p = i / (double)n;
-                double f = 90 + 70 * Math.pow(1 - p, 3);
-                phase += 2 * Math.PI * f / RATE;
-                double env = Math.pow(1 - p, 2.4);
-                b[i] = (float)(Math.sin(phase) * env * vol);
-            }
-            return b;
-        }
-
-        static float[] hat(double vol){
-            int n = (int)(0.045 * RATE);
-            float[] b = new float[n];
-            double lp = 0;
-            for (int i = 0; i < n; i++){
-                double p = i / (double)n;
-                double raw = RNG.nextDouble() * 2 - 1;
-                lp += 0.5 * (raw - lp);
-                double env = Math.pow(1 - p, 2.5);
-                b[i] = (float)(lp * env * vol);
-            }
-            return b;
-        }
-
-        static void play(final byte[] data){
-            if (!enabled || data == null) return;
-            Thread t = new Thread(() -> {
-                try {
-                    Clip c = AudioSystem.getClip();
-                    c.open(FMT, data, 0, data.length);
-                    c.addLineListener(ev -> { if (ev.getType() == LineEvent.Type.STOP) c.close(); });
-                    c.start();
-                } catch (Throwable ignored){}
-            });
-            t.setDaemon(true);
-            t.start();
-        }
-
-        static synchronized void playMusic(String track){
-            currentTrack = track;
-            if (!enabled) return;
-            stopMusic();
-            byte[] data = track.equals("game") ? gameMusic : menuMusic;
-            if (data == null) return;
-            try {
-                musicClip = AudioSystem.getClip();
-                musicClip.open(FMT, data, 0, data.length);
-                try {
-                    FloatControl g = (FloatControl)musicClip.getControl(FloatControl.Type.MASTER_GAIN);
-                    g.setValue(Math.max(g.getMinimum(), -9f));
-                } catch (Throwable ignored){}
-                musicClip.loop(Clip.LOOP_CONTINUOUSLY);
-            } catch (Throwable t){ musicClip = null; }
-        }
-
-        static synchronized void stopMusic(){
-            if (musicClip != null){
-                try { musicClip.stop(); musicClip.close(); } catch (Throwable ignored){}
-                musicClip = null;
-            }
-        }
-
-        static void setEnabled(boolean on){
-            enabled = on;
-            if (!on) stopMusic();
-            else playMusic(currentTrack);
-        }
     }
 
     // ============================================================
@@ -4431,7 +3956,7 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
             game.storyCollection.setVisible(false);
             lp.add(game.storyCollection, JLayeredPane.PALETTE_LAYER + 2);
 
-            game.astronautDialogue.setBounds(190,440,720,190);
+            game.astronautDialogue.setBounds(0,0,GW,GH);
             game.astronautDialogue.setVisible(false);
             lp.add(game.astronautDialogue, JLayeredPane.POPUP_LAYER);
 

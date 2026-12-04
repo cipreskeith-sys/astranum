@@ -148,7 +148,9 @@ public class AccountManager {
                 lines.add(String.join("|", enc(a.getUsername()), enc(a.getDisplayName()), a.getSalt(), a.getPasswordHash(),
                         "" + a.getSuitRGB(), "" + a.getVisorRGB(), "" + a.getHighScore(), "" + a.getUnlockedLevel(),
                         "" + a.getGamesPlayed(), "" + a.getTotalStars(), "" + a.getCreatedAt(), "" + a.getLastLogin(),
-                        "credits=" + a.getCoins(), "story=" + a.getStoryMask(), "intro=" + (a.hasSeenIntro() ? 1 : 0)));
+                        "credits=" + a.getCoins(), "story=" + a.getStoryMask(), "intro=" + (a.hasSeenIntro() ? 1 : 0),
+                        "avatar=" + a.getAvatar(), "frame=" + a.getFrame(),
+                        "title=" + a.getPilotTitle(), "theme=" + a.getTheme()));
             }
             if (legacyStoryClaimed) lines.add(LEGACY_CLAIM_MARK);
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
@@ -175,6 +177,8 @@ public class AccountManager {
                             Integer.parseInt(p[7]), Integer.parseInt(p[8]), Integer.parseInt(p[9]),
                             Long.parseLong(p[10]), Long.parseLong(p[11]), storedCoins(p), storedStory(p));
                     a.restoreIntro(storedIntro(p));
+                    a.restoreProfile(storedInt(p, "avatar=", 0), storedInt(p, "frame=", 0),
+                            storedInt(p, "title=", 0), storedInt(p, "theme=", 0));
                     accounts.put(a.getUsername().toLowerCase(), a);
                 } catch (NumberFormatException skip) { /* ignore corrupt line */ }
             }
@@ -215,5 +219,16 @@ public class AccountManager {
             }
         }
         return Account.STARTING_COINS;
+    }
+
+    /** Optional "key=N" field. Older save files simply don't have it, so the fallback is used. */
+    private static int storedInt(String[] fields, String key, int fallback) {
+        for (int i = 12; i < fields.length; i++) {
+            if (fields[i].startsWith(key)) {
+                try { return Integer.parseInt(fields[i].substring(key.length())); }
+                catch (NumberFormatException ex) { return fallback; }
+            }
+        }
+        return fallback;
     }
 }

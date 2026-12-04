@@ -36,13 +36,16 @@ public class AccountManagerTest {
 
         // password never stored in plain text
         a.submitScore(1234); a.unlockLevel(4); a.recordGame(); a.addStars(9); a.setSuitRGB(0xFF112233);
+        a.setAvatar(3); a.setFrame(2); a.setPilotTitle(4); a.setTheme(5);
         m.save();
         String raw = new String(Files.readAllBytes(tmp));
         check("password not stored in plain text", !raw.contains("secret"));
         String[] savedFields = raw.trim().split("\\|", -1);
         check("credits, story and intro progress are stored with the player account",
-            savedFields.length == 15 && savedFields[12].equals("credits=18500")
-                && savedFields[13].equals("story=0") && savedFields[14].equals("intro=0"));
+            savedFields.length == 19 && savedFields[12].equals("credits=18500")
+                && savedFields[13].equals("story=0") && savedFields[14].equals("intro=0")
+                && savedFields[15].equals("avatar=3") && savedFields[16].equals("frame=2")
+                && savedFields[17].equals("title=4") && savedFields[18].equals("theme=5"));
         Path legacyPath = tmp.resolveSibling("legacy-accounts.dat");
         String legacyRecord = String.join("|", Arrays.copyOf(savedFields, 12)) + "|500|legacy ship data";
         Files.write(legacyPath, Arrays.asList(legacyRecord));
@@ -67,6 +70,8 @@ public class AccountManagerTest {
         check("progress reloaded: stars", b.getTotalStars() == 9);
         check("credits reloaded", b.getCoins() == 18500);
         check("look reloaded: suit", b.getSuitRGB() == 0xFF112233);
+        check("pilot profile reloaded", b.getAvatar() == 3 && b.getFrame() == 2
+            && b.getPilotTitle() == 4 && b.getTheme() == 5);
         m2.logout();
         check("logout clears session", !m2.isLoggedIn());
 
@@ -112,7 +117,7 @@ public class AccountManagerTest {
 
     static void menuFlow() {
         System.setProperty("java.awt.headless", "true");
-        ASTRANUM.SoundFX.enabled = false;
+        SoundFX.enabled = false;
         ASTRANUM game = new ASTRANUM(null);
         game.timer.stop();
         javax.swing.JLayeredPane layers = new javax.swing.JLayeredPane();
@@ -121,6 +126,13 @@ public class AccountManagerTest {
         try {
             game.account = game.accounts.loginGuest();
             game.state = ASTRANUM.State.MENU;
+
+            clickMenu(game, 4);
+            check("audio menu opens the audio settings screen",
+                game.state == ASTRANUM.State.AUDIO && game.statusText().equals("AUDIO"));
+            press(game, java.awt.event.KeyEvent.VK_ESCAPE);
+            check("audio settings returns to its menu item",
+                game.state == ASTRANUM.State.MENU && game.menuIndex == 4);
 
             clickMenu(game, 0);
             check("Play - Solo opens the planet hub", game.state == ASTRANUM.State.SOLO_LEVELS);
@@ -160,7 +172,7 @@ public class AccountManagerTest {
             clickMenu(game, 3);
             check("how-to menu opens instructions", game.state == ASTRANUM.State.HOWTO);
             press(game, java.awt.event.KeyEvent.VK_ESCAPE);
-            clickMenu(game, 4);
+            clickMenu(game, 5);
             check("log out returns to authentication", game.state == ASTRANUM.State.AUTH
                 && game.account == null);
         } finally {
@@ -264,7 +276,7 @@ public class AccountManagerTest {
 
     static void passwordVisibility() {
         System.setProperty("java.awt.headless", "true");
-        ASTRANUM.SoundFX.enabled = false;
+        SoundFX.enabled = false;
         ASTRANUM game = new ASTRANUM(null);
         game.timer.stop();
         try {
@@ -303,7 +315,7 @@ public class AccountManagerTest {
 
     static void gameplayFeatures() {
         System.setProperty("java.awt.headless", "true");
-        ASTRANUM.SoundFX.enabled = false;
+        SoundFX.enabled = false;
         ASTRANUM game = new ASTRANUM(null);
         game.timer.stop();
         try {
