@@ -62,7 +62,7 @@
 
   <script>
     async function startGame() {
-      await cheerpjInit();
+      await cheerpjInit({version: 17});
       cheerpjCreateDisplay(-1, -1, document.getElementById("game-container"));
       await cheerpjRunJar("/app/astranum.jar");
     }
