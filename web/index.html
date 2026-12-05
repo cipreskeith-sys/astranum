@@ -25,6 +25,11 @@
       justify-content: center;
       align-items: center;
     }
+    #game-container canvas {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
     #controls {
       height: 25vh;
       width: 100vw;
@@ -63,7 +68,7 @@
   <script>
     async function startGame() {
       await cheerpjInit({version: 17});
-      cheerpjCreateDisplay(-1, -1, document.getElementById("game-container"));
+      cheerpjCreateDisplay(800, 600, document.getElementById("game-container"));
       await cheerpjRunJar("/app/astranum.jar");
     }
     startGame();
