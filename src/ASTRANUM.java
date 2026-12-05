@@ -2042,7 +2042,6 @@ public class ASTRANUM extends JPanel implements ActionListener, KeyListener, Mou
                     if ((mode==Mode.COOP || mode==Mode.VERSUS) && p2Alive) drawPlayer(g2, p2X, p2Y, 2);
                     if (mode==Mode.VERSUS) drawVersusMarks(g2);
                     hud.drawMarkers(g2);
-                    drawAlien(g2);
                 }
             }
             for (Particle p:particles) p.draw(g2);

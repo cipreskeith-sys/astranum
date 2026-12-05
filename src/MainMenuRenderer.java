@@ -1,12 +1,11 @@
-
 import java.awt.*;
 import java.awt.font.TextLayout;
 import java.awt.geom.*;
 
 /**
- * Draws the ASTRANUM main menu (layout, scenery, title, hex buttons, pilot badge, footer).
- * It owns NO game logic: ASTRANUM still handles input, navigation and state.
- * Put this file next to ASTRANUM.java (same package).
+ * Draws the ASTRANUM main menu: a layered, animated space background, the title, hex buttons,
+ * pilot card and footer. It owns NO game logic: ASTRANUM still handles input and state.
+ * Layout, hit boxes and text are unchanged.
  */
 public class MainMenuRenderer {
     static final String[] TITLES = {"PLAY \u2013 SOLO", "CO-OP & VERSUS", "MY ACCOUNT",
@@ -14,7 +13,26 @@ public class MainMenuRenderer {
     static final String[] DETAILS = {"Single-player adventure", "Play with a friend", "Manage your account",
                                      "Learn the basics", "Music and sound effects", "Sign out of this pilot"};
     static final Color CYAN = new Color(20, 205, 255), PURPLE = new Color(182, 95, 255);
-    static final double[] RF = {1.0, 0.78, 0.95, 0.7, 1.0, 0.82, 0.92, 0.74};
+
+    // ---- star layers (positions are fractions of the window, so they scale with it) ----
+    private static final int SC_FAR = 420, SC_MID = 140, SC_NEAR = 26, SC_DUST = 60, SC_SHOOT = 3;
+    private static final float[] FX = new float[SC_FAR], FY = new float[SC_FAR];
+    private static final float[] MX = new float[SC_MID], MY = new float[SC_MID], MS = new float[SC_MID];
+    private static final float[] NX = new float[SC_NEAR], NY = new float[SC_NEAR];
+    private static final float[] DX = new float[SC_DUST], DY = new float[SC_DUST],
+                                 DV = new float[SC_DUST], DS = new float[SC_DUST];
+    private static java.awt.image.BufferedImage scCache;
+
+    static {
+        java.util.Random r = new java.util.Random(77);
+        for (int i = 0; i < SC_FAR; i++)  { FX[i] = r.nextFloat(); FY[i] = r.nextFloat(); }
+        for (int i = 0; i < SC_MID; i++)  { MX[i] = r.nextFloat(); MY[i] = r.nextFloat(); MS[i] = 1.5f + r.nextFloat() * 1.5f; }
+        for (int i = 0; i < SC_NEAR; i++) { NX[i] = r.nextFloat(); NY[i] = r.nextFloat(); }
+        for (int i = 0; i < SC_DUST; i++) {
+            DX[i] = r.nextFloat(); DY[i] = r.nextFloat();
+            DV[i] = 0.15f + r.nextFloat() * 0.45f; DS[i] = 0.6f + r.nextFloat() * 1.4f;
+        }
+    }
 
     private final ASTRANUM game;
     private final double[] anim = new double[TITLES.length];   // hover animation 0..1 per button
@@ -37,157 +55,460 @@ public class MainMenuRenderer {
     }
 
     // ============================================================
-    // SCENERY (drawn before the vignette)
+    // BACKGROUND
     // ============================================================
+    /** Whole background: cached static layer, animated glows, planet spin, shooting stars, stars, dust and ship. */
     void drawScenery(Graphics2D g2){
-        int t = game.frameCount;
-        cloud(g2, 110, 190, 280, new Color(70, 70, 210), 70);
-        cloud(g2, 930, 260, 320, new Color(130, 70, 210), 80);
-        cloud(g2, 800, 560, 260, new Color(40, 100, 230), 55);
-        cloud(g2, 330, 70, 220, new Color(30, 120, 235), 45);
-        planetMoon(g2, 1038, 118, 58);
-        bigPlanet(g2, t);
-        station(g2, 905, 318, t);
-        rock(g2, 1035, 470, 30, 0.5 + t * 0.002);
-        rock(g2, 980, 565, 44, 1.7 - t * 0.002);
-        rock(g2, 1075, 605, 60, 2.6 + t * 0.001);
-        rock(g2, 40, 455, 26, 0.2);
-        rock(g2, 150, 592, 40, 1.1 + t * 0.002);
-        rock(g2, 255, 622, 34, 2.2);
-        hero(g2, t);
+        if (scCache == null) scCache = scBuildBackground();
+        int W = ASTRANUM.GW, H = ASTRANUM.GH, t = game.frameCount;
+        g2.drawImage(scCache, 0, 0, null);
+
+        scNebulaBreath(g2, W, H, t);
+        scGlow(g2, W, H, t);
+        scSpinningBands(g2, W, H, t);
+        scRingShimmer(g2, W, H, t);
+        scShootingStars(g2, W, H, t);
+
+        // cosmic dust drifting slowly to the left
+        for (int i = 0; i < SC_DUST; i++){
+            double x = ((DX[i] * W - t * DV[i]) % W + W) % W;
+            double y = DY[i] * H + Math.sin(t * 0.01 + i) * 5;
+            g2.setColor(new Color(200, 185, 255, 90));
+            g2.fill(new Ellipse2D.Double(x, y, DS[i] * 2, DS[i] * 2));
+        }
+
+        // mid-layer stars, twinkling
+        for (int i = 0; i < SC_MID; i++){
+            double a = 0.45 + 0.55 * Math.sin(t * 0.04 + i * 1.7);
+            g2.setColor(new Color(220, 235, 255, (int) (60 + 170 * a)));
+            g2.fill(new Ellipse2D.Double(MX[i] * W, MY[i] * H, MS[i], MS[i]));
+        }
+
+        // near stars with cross flares
+        for (int i = 0; i < SC_NEAR; i++){
+            double a = 0.6 + 0.4 * Math.sin(t * 0.07 + i);
+            double x = NX[i] * W, y = NY[i] * H;
+            g2.setColor(new Color(255, 250, 235, (int) (120 + 120 * a)));
+            g2.fill(new Ellipse2D.Double(x - 1.5, y - 1.5, 3, 3));
+            if (i % 4 == 0){
+                g2.setColor(new Color(170, 230, 255, (int) (70 * a)));
+                g2.setStroke(new BasicStroke(1f));
+                g2.draw(new Line2D.Double(x - 8, y, x + 8, y));
+                g2.draw(new Line2D.Double(x, y - 8, x, y + 8));
+            }
+        }
+
+        // ship: bobs up and down and tilts gently
+        double sx = 0.16 * W, sy = 0.47 * H + Math.sin(t * 0.03) * 8;
+        scExhaust(g2, sx, sy, t);
+        scShip(g2, sx, sy, 1.55, Math.sin(t * 0.03) * 0.04, t);
     }
 
-    void cloud(Graphics2D g2, int cx, int cy, int r, Color c, int a){
-        g2.setPaint(new RadialGradientPaint(cx, cy, r, new float[]{0f, 1f},
+    // ---------------- animated layers ----------------
+
+    /** Pulsing glows over the cached scene: sun, planets, moon, ship and a central haze. Stronger than before. */
+    private void scGlow(Graphics2D g, int W, int H, int t){
+        double p = 0.8 + 0.2 * Math.sin(t * 0.035);
+        glowAt(g, 0.96 * W, -0.10 * H, 560, new Color(255, 170, 255), (int) (95 * p));   // sun
+        glowAt(g, 187, 880, 620, new Color(90, 220, 255), (int) (130 * p));              // big cyan planet
+        glowAt(g, 0.945 * W, 0.72 * H, 230, new Color(200, 130, 255), (int) (120 * p));  // ringed planet
+        glowAt(g, 0.94 * W, 0.24 * H, 170, new Color(170, 140, 255), (int) (110 * p));   // moon
+        glowAt(g, 0.16 * W, 0.47 * H, 200, new Color(120, 230, 255), (int) (100 * p));   // ship
+        glowAt(g, 0.50 * W, 0.45 * H, 620, new Color(150, 95, 255), (int) (45 * p));     // central haze
+    }
+
+    /** Nebula clouds that slowly brighten and dim out of phase with each other. */
+    private void scNebulaBreath(Graphics2D g, int W, int H, int t){
+        double b1 = 0.5 + 0.5 * Math.sin(t * 0.012), b2 = 0.5 + 0.5 * Math.sin(t * 0.009 + 2);
+        glowAt(g, 0.30 * W, 0.25 * H, 0.45 * W, new Color(160, 80, 240), (int) (40 * b1));
+        glowAt(g, 0.78 * W, 0.18 * H, 0.36 * W, new Color(220, 80, 200), (int) (34 * b2));
+        glowAt(g, 0.55 * W, 0.72 * H, 0.48 * W, new Color(70, 110, 245), (int) (38 * b1));
+    }
+
+    /** Soft glow centred on (cx, cy), limited to its own bounds. */
+    private void glowAt(Graphics2D g, double cx, double cy, double r, Color c, int a){
+        if (a <= 0) return;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx, cy), (float) r, new float[]{0f, 1f},
             new Color[]{alpha(c, a), alpha(c, 0)}));
-        g2.fillOval(cx - r, cy - r, r * 2, r * 2);
+        g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
     }
 
-    void planetMoon(Graphics2D g2, int cx, int cy, int r){
-        g2.setPaint(new RadialGradientPaint(cx, cy, r * 1.5f, new float[]{0f, 0.66f, 1f},
-            new Color[]{new Color(140, 110, 255, 0), new Color(140, 110, 255, 60), new Color(140, 110, 255, 0)}));
-        g2.fillOval((int)(cx - r * 1.5), (int)(cy - r * 1.5), (int)(r * 3), (int)(r * 3));
-        Shape body = new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r);
-        g2.setPaint(new RadialGradientPaint(cx - r * 0.35f, cy - r * 0.35f, r * 1.5f, new float[]{0f, 0.55f, 1f},
-            new Color[]{new Color(165, 150, 215), new Color(80, 62, 140), new Color(20, 14, 52)}));
-        g2.fill(body);
-        Shape oc = g2.getClip();
-        g2.clip(body);
-        g2.setColor(new Color(30, 22, 70, 100));
-        g2.fillOval(cx - r / 2, cy - r / 3, r / 2, r / 3);
-        g2.fillOval(cx + r / 5, cy + r / 6, r / 2, r / 3);
-        g2.fillOval(cx - r / 6, cy + r / 2, r / 3, r / 4);
-        g2.setPaint(new GradientPaint(cx, cy - r, new Color(0, 0, 0, 0), cx + r, cy + r, new Color(0, 0, 20, 150)));
-        g2.fillRect(cx - r, cy - r, 2 * r, 2 * r);
-        g2.setClip(oc);
-        g2.setStroke(new BasicStroke(2f));
-        g2.setColor(new Color(190, 170, 255, 130));
-        g2.draw(new Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 100, 110, Arc2D.OPEN));
-        g2.setStroke(new BasicStroke(1f));
-    }
-
-    void bigPlanet(Graphics2D g2, int t){
-        double cx = 80, cy = 820, R = 470, halo = 36;
-        g2.setPaint(new RadialGradientPaint((float)cx, (float)cy, (float)(R + halo),
-            new float[]{0f, (float)(R / (R + halo)), 1f},
-            new Color[]{new Color(60, 170, 255, 0), new Color(90, 200, 255, 190), new Color(60, 170, 255, 0)}));
-        g2.fill(new Ellipse2D.Double(cx - R - halo, cy - R - halo, 2 * R + 2 * halo, 2 * R + 2 * halo));
-        Shape disc = new Ellipse2D.Double(cx - R, cy - R, 2 * R, 2 * R);
-        Shape oc = g2.getClip();
-        g2.clip(disc);
-        g2.setPaint(new RadialGradientPaint(250f, 430f, 560f, new float[]{0f, 0.45f, 1f},
-            new Color[]{new Color(150, 205, 255), new Color(40, 105, 215), new Color(4, 18, 78)}));
-        g2.fill(disc);
-        for (int i = 0; i < 12; i++){
-            double x = ((i * 97 + t * 0.04 * (1 + i % 3)) % 620) - 60;
-            int y = 380 + (i * 53) % 260, w = 90 + (i * 37) % 120, h = 18 + (i * 13) % 22;
-            g2.setColor(new Color(255, 255, 255, 70 + (i % 3) * 30));
-            g2.fillOval((int)x, y, w, h);
-            g2.setColor(new Color(20, 70, 160, 70));
-            g2.fillOval((int)x + 30, y + h, w / 2, h);
+    /** Cloud bands of the big cyan planet drift across its face, clipped to the disc. */
+    private void scSpinningBands(Graphics2D g, int W, int H, int t){
+        double cx = 187, cy = 880, R = 420;
+        Shape oc = g.getClip();
+        g.clip(new Ellipse2D.Double(cx - R, cy - R, 2 * R, 2 * R));
+        for (int k = 0; k < 9; k++){
+            double phase = (t * 0.25 + k * 90) % (R * 3);
+            double x = cx - R * 1.5 + phase;
+            double y = cy + (k - 4) * R * 0.2;
+            double w = R * 0.55, h = R * (0.035 + 0.025 * Math.abs(Math.cos(k * 1.3)));
+            g.setColor(new Color(230, 250, 255, 34));
+            g.fill(new Ellipse2D.Double(x, y, w, h));
         }
-        g2.setPaint(new GradientPaint(0, 380, new Color(0, 0, 0, 0), 420, 650, new Color(0, 5, 30, 110)));
-        g2.fillRect(0, 330, 560, 330);
-        g2.setClip(oc);
-        g2.setStroke(new BasicStroke(8f));
-        g2.setColor(new Color(120, 210, 255, 60));
-        g2.draw(disc);
-        g2.setStroke(new BasicStroke(3f));
-        g2.setColor(new Color(170, 230, 255, 210));
-        g2.draw(disc);
-        g2.setStroke(new BasicStroke(1f));
+        g.setClip(oc);
     }
 
-    void station(Graphics2D g2, int cx, int cy, int t){
-        AffineTransform old = g2.getTransform();
-        g2.translate(cx, cy);
-        g2.rotate(-0.13);
-        cloud(g2, 0, 0, 150, new Color(40, 140, 255), 45);
-        g2.setPaint(new GradientPaint(-14, 0, new Color(150, 165, 190), 14, 0, new Color(50, 60, 90)));
-        g2.fillRoundRect(-14, -62, 28, 150, 10, 10);
-        g2.fillRoundRect(-8, -92, 16, 36, 6, 6);
-        g2.fillPolygon(new int[]{-12, 12, 0}, new int[]{88, 88, 122}, 3);
-        g2.fillRoundRect(-26, -70, 10, 26, 4, 4);
-        g2.fillRoundRect(16, -52, 8, 20, 4, 4);
-        g2.setPaint(new RadialGradientPaint(0f, -6f, 24f, new float[]{0f, 1f},
-            new Color[]{new Color(180, 240, 255, 230), new Color(40, 170, 255, 0)}));
-        g2.fillOval(-24, -30, 48, 48);
-        Ellipse2D ring = new Ellipse2D.Double(-118, -28, 236, 56);
-        g2.setStroke(new BasicStroke(20f));
-        g2.setPaint(new GradientPaint(0, -28, new Color(175, 190, 215), 0, 28, new Color(60, 72, 110)));
-        g2.draw(ring);
-        g2.setStroke(new BasicStroke(2f));
-        g2.setColor(new Color(225, 238, 255, 130));
-        g2.draw(new Ellipse2D.Double(-118, -37, 236, 56));
-        g2.setStroke(new BasicStroke(1f));
-        for (int i = 0; i < 30; i++){
-            double a = i * Math.PI * 2 / 30, s = Math.sin(a);
-            if (s < 0) continue;
-            int al = 150 + (int)(100 * Math.sin(t * 0.1 + i));
-            g2.setColor(new Color(90, 225, 255, al));
-            g2.fillRect((int)(Math.cos(a) * 118) - 3, (int)(s * 28) - 2, 6, 4);
+    /** A shimmering pass of light along the ring of the ringed planet. */
+    private void scRingShimmer(Graphics2D g, int W, int H, int t){
+        double cx = 0.945 * W, cy = 0.72 * H;
+        AffineTransform at = g.getTransform();
+        Shape oc = g.getClip();
+        g.translate(cx, cy);
+        g.rotate(-0.34);
+        double ang = (t * 0.02) % (Math.PI * 2);
+        double sweep = (Math.cos(ang) + 1) / 2;              // 0..1 across the ring
+        double x = -150 + sweep * 300;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(x, 0), 40f, new float[]{0f, 1f},
+            new Color[]{new Color(255, 255, 255, 90), new Color(255, 255, 255, 0)}));
+        g.fill(new Ellipse2D.Double(x - 40, -40 * 0.3 - 40 * 0.3, 80, 80 * 0.6));
+        g.setTransform(at);
+        g.setClip(oc);
+    }
+
+    /** Occasional shooting stars that streak across the upper sky. */
+    private void scShootingStars(Graphics2D g, int W, int H, int t){
+        for (int k = 0; k < SC_SHOOT; k++){
+            int period = 420 + k * 170;
+            int age = (t + k * 137) % period;
+            if (age > 60) continue;
+            double p = age / 60.0;
+            double x0 = W * (0.2 + 0.25 * k) + p * 160;
+            double y0 = H * (0.08 + 0.06 * k) + p * 70;
+            double fade = 1 - p;
+            g.setPaint(new LinearGradientPaint((float) x0, (float) y0, (float) (x0 - 90), (float) (y0 - 40),
+                new float[]{0f, 1f},
+                new Color[]{new Color(255, 255, 255, (int) (220 * fade)), new Color(170, 220, 255, 0)}));
+            g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Line2D.Double(x0, y0, x0 - 90, y0 - 40));
+            g.setStroke(new BasicStroke(1f));
         }
-        g2.setTransform(old);
     }
 
-    void rock(Graphics2D g2, int cx, int cy, int r, double rot){
-        Path2D.Double p = new Path2D.Double();
-        for (int i = 0; i < RF.length; i++){
-            double a = rot + i * Math.PI * 2 / RF.length, rr = r * RF[i];
-            double x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
-            if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+    // ---------------- cached scene ----------------
+
+    /** Builds the static layers once: sky, nebula, galaxy band, light rays, planets and vignette. */
+    private java.awt.image.BufferedImage scBuildBackground(){
+        int W = ASTRANUM.GW, H = ASTRANUM.GH;
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+
+        // 1. base: deep navy into purple
+        g.setPaint(new LinearGradientPaint(0, 0, 0, H, new float[]{0f, 0.5f, 1f},
+            new Color[]{new Color(8, 6, 30), new Color(34, 18, 96), new Color(12, 8, 50)}));
+        g.fillRect(0, 0, W, H);
+
+        // 2. layered nebula clouds (brighter)
+        scNebula(g, 0.30 * W, 0.25 * H, 0.42 * W, new Color(160, 80, 240), 170, 11);
+        scNebula(g, 0.78 * W, 0.18 * H, 0.34 * W, new Color(220, 80, 200), 140, 23);
+        scNebula(g, 0.55 * W, 0.72 * H, 0.46 * W, new Color(70, 100, 245), 150, 37);
+        scNebula(g, 0.98 * W, 0.78 * H, 0.30 * W, new Color(140, 70, 230), 140, 41);
+        scNebula(g, 0.05 * W, 0.05 * H, 0.30 * W, new Color(80, 130, 250), 110, 53);
+
+        // 3. diagonal galaxy band with dense distant stars
+        AffineTransform at = g.getTransform();
+        g.rotate(-0.32, W / 2.0, H / 2.0);
+        g.setPaint(new LinearGradientPaint(0, (float) (H / 2.0 - 110), 0, (float) (H / 2.0 + 110),
+            new float[]{0f, 0.5f, 1f},
+            new Color[]{new Color(170, 150, 255, 0), new Color(205, 185, 255, 95), new Color(170, 150, 255, 0)}));
+        g.fill(new Rectangle2D.Double(-300, H / 2.0 - 110, W + 600, 220));
+        java.util.Random br = new java.util.Random(31);
+        for (int i = 0; i < 900; i++){
+            double x = -300 + br.nextDouble() * (W + 600);
+            double y = H / 2.0 + br.nextGaussian() * 36;
+            double s = 0.6 + br.nextDouble() * 1.1;
+            g.setColor(new Color(235, 228, 255, 50 + br.nextInt(150)));
+            g.fill(new Ellipse2D.Double(x, y, s, s));
         }
-        p.closePath();
-        g2.setPaint(new RadialGradientPaint((float)(cx - r * 0.4), (float)(cy - r * 0.45), (float)(r * 1.6),
-            new float[]{0f, 0.6f, 1f},
-            new Color[]{new Color(120, 128, 170), new Color(52, 56, 96), new Color(12, 14, 34)}));
-        g2.fill(p);
-        g2.setColor(new Color(150, 175, 255, 70));
-        g2.draw(p);
+        g.setTransform(at);
+
+        // 4. sun glow and soft light rays from the top right
+        double sx = 0.96 * W, sy = -0.10 * H;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(sx, sy), 460f, new float[]{0f, 1f},
+            new Color[]{new Color(255, 190, 255, 80), new Color(255, 190, 255, 0)}));
+        g.fillRect(0, 0, W, H);
+        for (int k = 0; k < 7; k++){
+            double ang = Math.toRadians(102 + k * 7);
+            double len = 1100;
+            Path2D.Double ray = new Path2D.Double();
+            ray.moveTo(sx, sy);
+            ray.lineTo(sx + Math.cos(ang - 0.02) * len, sy + Math.sin(ang - 0.02) * len);
+            ray.lineTo(sx + Math.cos(ang + 0.02) * len, sy + Math.sin(ang + 0.02) * len);
+            ray.closePath();
+            g.setColor(new Color(215, 185, 255, 14 + (k % 3) * 5));
+            g.fill(ray);
+        }
+
+        // 5. far stars in cyan, pink and white
+        for (int i = 0; i < SC_FAR; i++){
+            Color c = i % 5 == 0 ? new Color(170, 230, 255)
+                    : i % 5 == 1 ? new Color(255, 200, 240) : new Color(235, 240, 255);
+            g.setColor(alpha(c, 60 + (i * 37) % 150));
+            double s = (i % 9 == 0) ? 1.8 : 1.0;
+            g.fill(new Ellipse2D.Double(FX[i] * W, FY[i] * H, s, s));
+        }
+
+        // 6. planets
+        scMoon(g, 0.94 * W, 0.24 * H, 50);
+        scRingPlanet(g, 0.945 * W, 0.72 * H, 54);
+        scPlanet(g, 187, 880, 420);
+
+        // 7. readability: darker top behind the logo, darker bottom behind the footer, soft vignette
+        g.setPaint(new LinearGradientPaint(0, 0, 0, H, new float[]{0f, 0.3f, 0.8f, 1f},
+            new Color[]{new Color(4, 4, 20, 120), new Color(4, 4, 20, 0), new Color(4, 4, 20, 0), new Color(4, 4, 20, 160)}));
+        g.fillRect(0, 0, W, H);
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(W / 2.0, H / 2.0), (float) (W * 0.75),
+            new float[]{0.55f, 1f}, new Color[]{new Color(0, 0, 10, 0), new Color(0, 0, 10, 140)}));
+        g.fillRect(0, 0, W, H);
+
+        g.dispose();
+        return img;
     }
 
-    /** The player's ship flies in from the left with an engine trail. */
-    void hero(Graphics2D g2, int t){
-        double bob = Math.sin(t * 0.04) * 8, sc = 2.7, top = 250 + bob, mid = top + 21 * sc;
-        g2.setPaint(new GradientPaint(0f, (float)mid, new Color(40, 170, 255, 0),
-                                      95f, (float)mid, new Color(120, 225, 255, 235)));
-        g2.fill(ASTRANUM.poly(0, mid - 2, 95, mid - 15, 95, mid + 15, 0, mid + 2));
-        cloud(g2, 95, (int)mid, 50, new Color(60, 190, 255), 150);
-        AffineTransform old = g2.getTransform();
-        g2.translate(80, top);
-        g2.scale(sc, sc);
-        game.drawSpaceship(g2, 0, 0, true, accountSuit(), accountVisor());
-        g2.setTransform(old);
+    /** Soft coloured nebula cloud made of several jittered glow blobs. */
+    private void scNebula(Graphics2D g, double cx, double cy, double r, Color c, int a, long seed){
+        java.util.Random rr = new java.util.Random(seed);
+        for (int k = 0; k < 6; k++){
+            double ox = cx + (rr.nextDouble() - 0.5) * r * 0.9;
+            double oy = cy + (rr.nextDouble() - 0.5) * r * 0.6;
+            double br = r * (0.45 + rr.nextDouble() * 0.45);
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(ox, oy), (float) br, new float[]{0f, 0.5f, 1f},
+                new Color[]{alpha(c, a), alpha(c, a / 3), alpha(c, 0)}));
+            g.fill(new Rectangle2D.Double(ox - br, oy - br, 2 * br, 2 * br));
+        }
     }
 
-    /** Suit color of the signed-in pilot, or the local P1 color for guests. */
-    private Color accountSuit(){
-        return game.account != null ? new Color(game.account.getSuitRGB(), true) : game.p1Suit;
+    /** Violet moon with a halo, craters and a shadowed side. */
+    private void scMoon(Graphics2D g, double cx, double cy, double r){
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx, cy), (float) (r * 1.9), new float[]{0.45f, 1f},
+            new Color[]{new Color(150, 120, 255, 100), new Color(150, 120, 255, 0)}));
+        g.fill(new Ellipse2D.Double(cx - r * 1.9, cy - r * 1.9, r * 3.8, r * 3.8));
+
+        Ellipse2D disc = new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r);
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - r * 0.4, cy - r * 0.45), (float) (r * 1.6),
+            new float[]{0f, 0.55f, 1f},
+            new Color[]{new Color(190, 170, 240), new Color(110, 84, 180), new Color(40, 26, 90)}));
+        g.fill(disc);
+
+        Shape oc = g.getClip();
+        g.clip(disc);
+        double[][] craters = {{-0.35, -0.2, 0.30}, {0.25, -0.35, 0.22}, {0.2, 0.25, 0.34}, {-0.25, 0.4, 0.18}, {0.55, 0.05, 0.14}};
+        for (double[] c : craters){
+            double d = c[2] * r, x = cx + c[0] * r - d / 2, y = cy + c[1] * r - d / 2;
+            g.setColor(new Color(35, 20, 80, 130));
+            g.fill(new Ellipse2D.Double(x, y, d, d));
+            g.setColor(new Color(220, 205, 255, 70));
+            g.setStroke(new BasicStroke(1.2f));
+            g.draw(new Arc2D.Double(x, y + 1, d, d, 200, 150, Arc2D.OPEN));
+        }
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - r * 0.4, cy - r * 0.45), (float) (r * 1.3),
+            new float[]{0.5f, 1f}, new Color[]{new Color(0, 0, 0, 0), new Color(10, 4, 30, 170)}));
+        g.fill(disc);
+        g.setClip(oc);
     }
 
-    /** Visor color of the signed-in pilot, or the local P1 color for guests. */
-    private Color accountVisor(){
-        return game.account != null ? new Color(game.account.getVisorRGB(), true) : game.p1Visor;
+    /** Large cyan world with cloud bands, craters, night side lights and a brighter atmosphere rim. */
+    private void scPlanet(Graphics2D g, double cx, double cy, double R){
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx, cy), (float) (R * 1.22), new float[]{0f, 0.82f, 0.92f, 1f},
+            new Color[]{new Color(90, 220, 255, 0), new Color(90, 220, 255, 0), new Color(120, 235, 255, 150), new Color(120, 235, 255, 0)}));
+        g.fill(new Ellipse2D.Double(cx - R * 1.22, cy - R * 1.22, R * 2.44, R * 2.44));
+
+        Ellipse2D disc = new Ellipse2D.Double(cx - R, cy - R, 2 * R, 2 * R);
+        double lx = cx - R * 0.38, ly = cy - R * 0.52;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(lx, ly), (float) (R * 1.7), new float[]{0f, 0.3f, 0.7f, 1f},
+            new Color[]{new Color(180, 250, 255), new Color(60, 190, 240), new Color(20, 100, 180), new Color(8, 38, 100)}));
+        g.fill(disc);
+
+        Shape oc = g.getClip();
+        g.clip(disc);
+
+        // static cloud bands; the animated ones are drawn each frame
+        AffineTransform at = g.getTransform();
+        g.rotate(-0.18, cx, cy);
+        for (int k = 0; k < 9; k++){
+            double y = cy + (k - 4) * R * 0.2 + Math.sin(k * 1.7) * R * 0.03;
+            double w = R * (1.5 + 0.3 * Math.sin(k * 2.1));
+            double h = R * (0.035 + 0.025 * Math.abs(Math.cos(k * 1.3)));
+            g.setColor(new Color(230, 250, 255, 26));
+            g.fill(new Ellipse2D.Double(cx - w / 2 + Math.sin(k) * R * 0.2, y, w, h));
+        }
+        g.setTransform(at);
+
+        double[][] craters = {{-0.45, -0.40, 0.20}, {-0.10, -0.62, 0.10}, {0.22, -0.30, 0.16}, {0.42, 0.05, 0.22},
+                              {-0.30, 0.18, 0.12}, {0.05, 0.38, 0.18}, {-0.62, 0.25, 0.08}, {0.60, -0.30, 0.10}};
+        for (double[] c : craters){
+            double d = c[2] * R, x = cx + c[0] * R, y = cy + c[1] * R;
+            g.setColor(new Color(10, 60, 110, 120));
+            g.fill(new Ellipse2D.Double(x - d / 2, y - d / 2, d, d * 0.8));
+            g.setColor(new Color(200, 250, 255, 90));
+            g.setStroke(new BasicStroke(1.6f));
+            g.draw(new Arc2D.Double(x - d / 2, y - d / 2 + 1, d, d * 0.8, 200, 140, Arc2D.OPEN));
+        }
+
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(lx, ly), (float) (R * 1.9), new float[]{0.42f, 0.8f, 1f},
+            new Color[]{new Color(3, 8, 30, 0), new Color(3, 8, 30, 120), new Color(3, 8, 30, 235)}));
+        g.fill(disc);
+
+        g.setColor(new Color(160, 240, 255, 150));
+        double[][] lights = {{0.30, 0.35}, {0.45, 0.10}, {0.55, 0.45}, {0.20, 0.55}, {0.62, 0.22}, {0.38, 0.62}, {0.70, 0.48}};
+        for (double[] p : lights) g.fill(new Ellipse2D.Double(cx + R * p[0], cy + R * p[1], 2.5, 2.5));
+
+        g.setClip(oc);
+
+        g.setStroke(new BasicStroke(2.8f));
+        g.setColor(new Color(190, 250, 255, 220));
+        g.draw(new Arc2D.Double(cx - R, cy - R, 2 * R, 2 * R, 100, 120, Arc2D.OPEN));
+        g.setStroke(new BasicStroke(1f));
+    }
+
+    /** Ringed planet: back half of the ring, the planet, then the front half of the ring. */
+    private void scRingPlanet(Graphics2D g, double cx, double cy, double r){
+        scRingBands(g, cx, cy, false);
+        scSphere(g, cx, cy, r);
+        scRingBands(g, cx, cy, true);
+    }
+
+    /** Ring drawn as banded ellipses with a Cassini-style gap. front=true draws only the near half. */
+    private void scRingBands(Graphics2D g, double cx, double cy, boolean front){
+        AffineTransform at = g.getTransform();
+        Shape oc = g.getClip();
+        g.translate(cx, cy);
+        g.rotate(-0.34);
+        if (front) g.clip(new Rectangle2D.Double(-220, 0, 440, 220));
+        for (double rad = 92; rad <= 152; rad += 2){
+            if (rad > 116 && rad < 122) continue;
+            int a = (int) (100 + 100 * Math.abs(Math.sin(rad * 0.45)));
+            g.setColor(rad > 132 ? new Color(150, 230, 255, a) : new Color(215, 185, 255, a));
+            g.setStroke(new BasicStroke(2f));
+            g.draw(new Ellipse2D.Double(-rad, -rad * 0.3, rad * 2, rad * 0.6));
+        }
+        g.setStroke(new BasicStroke(1f));
+        g.setTransform(at);
+        g.setClip(oc);
+    }
+
+    /** Shaded sphere for the ringed planet, with a brighter rim. */
+    private void scSphere(Graphics2D g, double cx, double cy, double r){
+        double lx = cx - r * 0.35, ly = cy - r * 0.4;
+        Ellipse2D disc = new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r);
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(lx, ly), (float) (r * 1.4), new float[]{0f, 0.55f, 1f},
+            new Color[]{new Color(250, 228, 255), new Color(170, 115, 240), new Color(50, 28, 120)}));
+        g.fill(disc);
+
+        Shape oc = g.getClip();
+        g.clip(disc);
+        for (int k = -2; k <= 2; k++){
+            g.setColor(new Color(255, 220, 255, 36));
+            g.fill(new Rectangle2D.Double(cx - r, cy + k * r * 0.32 - r * 0.05, 2 * r, r * 0.1));
+        }
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(lx, ly), (float) (r * 1.6), new float[]{0.4f, 0.85f, 1f},
+            new Color[]{new Color(12, 6, 40, 0), new Color(12, 6, 40, 160), new Color(12, 6, 40, 230)}));
+        g.fill(disc);
+        g.setClip(oc);
+
+        g.setColor(new Color(210, 245, 255, 200));
+        g.setStroke(new BasicStroke(1.8f));
+        g.draw(disc);
+        g.setStroke(new BasicStroke(1f));
+    }
+
+    /** Engine exhaust: particles streaming behind the ship. Stateless. */
+    private void scExhaust(Graphics2D g, double x, double y, int t){
+        for (int k = 0; k < 26; k++){
+            double age = (t * 0.9 + k * 9.0) % 70.0;
+            double p = age / 70.0;
+            double px = x - 72 - age * 2.2;
+            double py = y + Math.sin(k * 2.3) * (2 + p * 7);
+            double s = 1.2 + 2.2 * (1 - p);
+            Color c = k % 3 == 0 ? new Color(150, 240, 255) : new Color(255, 150, 220);
+            g.setColor(alpha(c, (int) (185 * (1 - p))));
+            g.fill(new Ellipse2D.Double(px, py, s, s));
+        }
+    }
+
+    /** Sleek futuristic fighter, nose to the right. (x, y) is the hull centre; s is the scale. */
+    private void scShip(Graphics2D g, double x, double y, double s, double tilt, int t){
+        AffineTransform old = g.getTransform();
+        g.translate(x, y);
+        g.rotate(tilt);
+        g.scale(s, s);
+
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(0, 0), 84f, new float[]{0f, 1f},
+            new Color[]{new Color(120, 220, 255, 85), new Color(120, 220, 255, 0)}));
+        g.fill(new Ellipse2D.Double(-84, -84, 168, 168));
+
+        double fl = 24 + 6 * Math.sin(t * 0.5) + 3 * Math.sin(t * 1.7);
+        for (int sg = -1; sg <= 1; sg += 2){
+            double ey = sg * 5;
+            Path2D.Double flame = new Path2D.Double();
+            flame.moveTo(-42, ey - 3.5);
+            flame.lineTo(-42 - fl, ey);
+            flame.lineTo(-42, ey + 3.5);
+            flame.closePath();
+            g.setPaint(new LinearGradientPaint(-42f, 0f, (float) (-42 - fl), 0f, new float[]{0f, 0.35f, 1f},
+                new Color[]{new Color(255, 255, 255, 245), new Color(120, 230, 255, 220), new Color(160, 90, 255, 0)}));
+            g.fill(flame);
+        }
+
+        Path2D.Double hull = new Path2D.Double();
+        hull.moveTo(58, 0);
+        hull.curveTo(40, -7, 16, -11, -14, -10);
+        hull.lineTo(-40, -8);
+        hull.lineTo(-46, -4);
+        hull.lineTo(-46, 4);
+        hull.lineTo(-40, 8);
+        hull.lineTo(-14, 10);
+        hull.curveTo(16, 11, 40, 7, 58, 0);
+        hull.closePath();
+
+        for (int sg = -1; sg <= 1; sg += 2){
+            Path2D.Double fin = new Path2D.Double();
+            fin.moveTo(-14, sg * 8);
+            fin.lineTo(-38, sg * 27);
+            fin.lineTo(-46, sg * 27);
+            fin.lineTo(-38, sg * 7);
+            fin.closePath();
+            g.setPaint(new LinearGradientPaint(0f, sg * 8f, 0f, sg * 27f, new float[]{0f, 1f},
+                new Color[]{new Color(135, 90, 240), new Color(60, 35, 125)}));
+            g.fill(fin);
+            g.setColor(new Color(120, 230, 255, 200));
+            g.setStroke(new BasicStroke(0.9f));
+            g.draw(fin);
+        }
+
+        g.setColor(new Color(150, 225, 255, 70));
+        g.setStroke(new BasicStroke(5f));
+        g.draw(hull);
+        g.setPaint(new LinearGradientPaint(0f, -11f, 0f, 11f, new float[]{0f, 0.45f, 1f},
+            new Color[]{new Color(240, 220, 255), new Color(160, 100, 240), new Color(60, 38, 130)}));
+        g.fill(hull);
+        g.setColor(new Color(20, 12, 50, 200));
+        g.setStroke(new BasicStroke(0.8f));
+        g.draw(hull);
+
+        g.setColor(new Color(120, 230, 255, 235));
+        g.setStroke(new BasicStroke(1.4f));
+        g.draw(new Line2D.Double(-34, 3, 40, 2));
+        g.setColor(new Color(40, 25, 95, 180));
+        g.setStroke(new BasicStroke(0.7f));
+        g.draw(new Line2D.Double(-20, -6, 10, -6));
+        g.draw(new Line2D.Double(-20, 6, 10, 6));
+
+        g.setPaint(new LinearGradientPaint(0f, -5f, 0f, 5f, new float[]{0f, 1f},
+            new Color[]{new Color(220, 252, 255), new Color(40, 120, 200)}));
+        g.fill(new Ellipse2D.Double(6, -5, 26, 10));
+
+        for (int sg = -1; sg <= 1; sg += 2){
+            g.setColor(new Color(30, 22, 60));
+            g.fill(new RoundRectangle2D.Double(-50, sg * 5 - 4, 8, 8, 4, 4));
+        }
+        // nose light pulses
+        g.setColor(new Color(255, 120, 220, (int) (150 + 90 * Math.sin(t * 0.2))));
+        g.fill(new Ellipse2D.Double(55, -2, 4, 4));
+
+        g.setTransform(old);
     }
 
     // ============================================================
@@ -195,7 +516,6 @@ public class MainMenuRenderer {
     // ============================================================
     void draw(Graphics2D g2){
         int GW = ASTRANUM.GW, t = game.frameCount;
-        // ---- title ----
         double pulse = 1 + Math.sin(t * 0.05) * 0.02;
         AffineTransform old = g2.getTransform();
         g2.translate(GW / 2.0, 140);
@@ -206,26 +526,27 @@ public class MainMenuRenderer {
         int w = g2.getFontMetrics().stringWidth(title);
         Shape ts = new TextLayout(title, tf, g2.getFontRenderContext())
             .getOutline(AffineTransform.getTranslateInstance(-w / 2.0, 0));
-        for (int i = 3; i >= 1; i--){
-            g2.setColor(new Color(0, 175, 255, 22));
-            g2.setStroke(new BasicStroke(i * 6f));
+        // brighter, pulsing title glow
+        double gl = 0.7 + 0.3 * Math.sin(t * 0.05);
+        for (int i = 4; i >= 1; i--){
+            g2.setColor(new Color(0, 175, 255, (int) (30 * gl)));
+            g2.setStroke(new BasicStroke(i * 7f));
             g2.draw(ts);
         }
         g2.setPaint(new GradientPaint(0, -66, Color.WHITE, 0, 6, new Color(35, 145, 255)));
         g2.fill(ts);
         g2.setStroke(new BasicStroke(2.5f));
-        g2.setColor(new Color(80, 215, 255, 230));
+        g2.setColor(new Color(80, 215, 255, 240));
         g2.draw(ts);
         g2.setStroke(new BasicStroke(1.8f));
         g2.setColor(new Color(255, 166, 63, 235));
         g2.draw(new Arc2D.Double(-w / 2.0 - 46, -70, w + 92, 96, 20, 145, Arc2D.OPEN));
-        g2.setColor(new Color(20, 190, 255, 220));
+        g2.setColor(new Color(20, 190, 255, 230));
         g2.draw(new Arc2D.Double(-w / 2.0 - 66, -58, w + 132, 82, 195, 150, Arc2D.OPEN));
         g2.setStroke(new BasicStroke(1f));
         spark(g2, -w / 2.0 + 30, -80, 15);
         g2.setTransform(old);
 
-        // ---- buttons ----
         for (int i = 0; i < TITLES.length; i++) button(g2, i);
 
         pilotBadge(g2);
@@ -233,9 +554,9 @@ public class MainMenuRenderer {
     }
 
     void spark(Graphics2D g2, double x, double y, double s){
-        g2.setColor(new Color(120, 230, 255, 60));
+        g2.setColor(new Color(120, 230, 255, 70));
         g2.fill(new Ellipse2D.Double(x - s, y - s, 2 * s, 2 * s));
-        g2.setPaint(new GradientPaint((float)x, (float)(y - s * 1.7), Color.WHITE, (float)x, (float)(y + s * 1.7), new Color(60, 200, 255)));
+        g2.setPaint(new GradientPaint((float) x, (float) (y - s * 1.7), Color.WHITE, (float) x, (float) (y + s * 1.7), new Color(60, 200, 255)));
         g2.fill(ASTRANUM.poly(x, y - 1.7 * s, x + .25 * s, y - .25 * s, x + 1.7 * s, y, x + .25 * s, y + .25 * s,
                               x, y + 1.7 * s, x - .25 * s, y + .25 * s, x - 1.7 * s, y, x - .25 * s, y - .25 * s));
     }
@@ -258,7 +579,7 @@ public class MainMenuRenderer {
 
         Shape hex = hex(r, 0);
         if (a > 0.02){
-            g2.setColor(alpha(accent, (int)(70 * a)));
+            g2.setColor(alpha(accent, (int) (90 * a)));
             g2.fillRoundRect(r.x - 7, r.y - 6, r.width + 14, r.height + 12, 30, 30);
         }
         Color nt = purple ? new Color(40, 22, 110) : new Color(6, 22, 70);
@@ -269,19 +590,19 @@ public class MainMenuRenderer {
         g2.fill(hex);
         Shape oc = g2.getClip();
         g2.clip(hex);
-        g2.setColor(new Color(255, 255, 255, (int)(24 + 34 * a)));
+        g2.setColor(new Color(255, 255, 255, (int) (24 + 34 * a)));
         g2.fillRect(r.x, r.y, r.width, r.height / 2 - 2);
         g2.setClip(oc);
         Color base = purple ? new Color(140, 85, 230) : new Color(45, 135, 220);
-        g2.setStroke(new BasicStroke((float)(1.8 + 1.4 * a)));
+        g2.setStroke(new BasicStroke((float) (1.8 + 1.4 * a)));
         g2.setColor(ASTRANUM.blend(base, accent, a));
         g2.draw(hex);
         g2.setStroke(new BasicStroke(1f));
-        g2.setColor(alpha(accent, (int)(70 + 70 * a)));
+        g2.setColor(alpha(accent, (int) (70 + 70 * a)));
         g2.draw(hex(r, 4));
 
         int ix = r.x + 38, iy = r.y + r.height / 2;
-        g2.setColor(alpha(accent, (int)(50 + 50 * a)));
+        g2.setColor(alpha(accent, (int) (50 + 50 * a)));
         g2.fillOval(ix - 17, iy - 17, 34, 34);
         icon(g2, i, ix, iy);
 
@@ -298,22 +619,22 @@ public class MainMenuRenderer {
     }
 
     void icon(Graphics2D g2, int type, int cx, int cy){
-        Graphics2D ic = (Graphics2D)g2.create();
+        Graphics2D ic = (Graphics2D) g2.create();
         ic.translate(cx, cy);
         ic.setColor(Color.WHITE);
         ic.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         switch (type){
-            case 0: case 2:     // person
+            case 0: case 2:
                 ic.fillOval(-6, -12, 12, 12);
                 ic.fillRoundRect(-11, 1, 22, 12, 10, 10);
                 break;
-            case 1:             // crossed swords
+            case 1:
                 ic.drawLine(-9, 9, 9, -9);
                 ic.drawLine(9, 9, -9, -9);
                 ic.drawLine(-12, 6, -6, 12);
                 ic.drawLine(12, 6, 6, 12);
                 break;
-            case 3:             // open book
+            case 3:
                 ic.drawLine(0, -10, 0, 10);
                 ic.drawLine(-1, -8, -11, -11);
                 ic.drawLine(-11, -11, -11, 8);
@@ -322,12 +643,12 @@ public class MainMenuRenderer {
                 ic.drawLine(11, -11, 11, 8);
                 ic.drawLine(11, 8, 1, 10);
                 break;
-            case 4:             // speaker
+            case 4:
                 ic.fillPolygon(new int[]{-10, -5, 1, 1, -5, -10}, new int[]{-4, -4, -9, 9, 4, 4}, 6);
                 ic.drawArc(3, -6, 8, 12, -50, 100);
                 ic.drawArc(5, -9, 12, 18, -50, 100);
                 break;
-            default:            // log out
+            default:
                 ic.drawRoundRect(-10, -11, 13, 22, 2, 2);
                 ic.drawLine(-5, 0, 11, 0);
                 ic.drawLine(6, -5, 11, 0);
@@ -406,12 +727,6 @@ public class MainMenuRenderer {
         bars(g2, x, base - 17);
         x += iw + gap;
         g2.drawString(s2, x, base);
-
-        g2.setColor(new Color(90, 40, 220, 190));
-        g2.setStroke(new BasicStroke(2f));
-        g2.draw(new Arc2D.Double(GW - 78, GH - 59, 48, 30, 10, 320, Arc2D.OPEN));
-        g2.draw(new Ellipse2D.Double(GW - 67, GH - 57, 26, 26));
-        g2.setStroke(new BasicStroke(1f));
     }
 
     void trophy(Graphics2D g2, int x, int y){

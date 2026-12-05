@@ -16,7 +16,7 @@ final class PlayerLook {
         SUIT_STYLE = 15, GARAGE = 16, SHIP = 17, COUNT = 18;
     static final String[] KEYS = {"id","avatar","pattern","accent","helmet","helmetCol","backpack","antenna",
         "badge","body","skin","flame","trail","particle","glow","suitStyle","garage","ship"};
-    static final int[] LIMIT = {6,6,5,6,4,8,4,4,5,8,5,4,8,4,4,4,2,5};
+    static final int[] LIMIT = {6,6,5,6,4,8,4,4,5,8,5,4,8,4,4,4,2,10};
 
     static final Color[] IDENTITY = {
         new Color(20,205,255), new Color(255,150,60), new Color(90,230,140),
@@ -42,7 +42,8 @@ final class PlayerLook {
     static final String[] BADGES = {"NONE","STAR","PLANET","BOLT","HEART"};
     static final String[] SKINS = {"STANDARD","STRIPES","FLAME DECAL","STARS","CHECKER"};
     static final String[] SHIP_MODE = {"CUSTOM ROCKET","GARAGE SHIP"};
-    static final String[] SHIP_NAMES = {"FALCON","EAGLE","RACER","DEFENDER","DRIFTER"};
+    static final String[] SHIP_NAMES = {"FALCON","EAGLE","RACER","DEFENDER","DRIFTER",
+                                        "SPRINTER","HAWK","TITAN","AURORA","PHOENIX"};
     static SpaceshipGarage.ShipDef shipDef(int i){ return SpaceshipGarage.CATALOG.get(Math.max(0, Math.min(SHIP_NAMES.length - 1, i))); }
     static final String[] FLAME_NAMES = {"CLASSIC","PLASMA","TOXIC","VIOLET"};
     static final String[] PARTICLES = {"DOTS","SPARKS","STARS","BUBBLES"};

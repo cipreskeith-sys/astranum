@@ -170,14 +170,14 @@ final class CustomizeScreen {
         List<Box> out = new ArrayList<>();
         int y = AREA.y;
         for (Row r : rows) {
-            Box b = new Box(); b.row = r; b.y = y; int ly = y + 20;
-            if (r.kind == NAME) { b.rects.add(new Rectangle(AREA.x, ly, 200, 36)); y += 20 + 36 + 14; }
+            Box b = new Box(); b.row = r; b.y = y; int ly = y + 18;
+            if (r.kind == NAME) { b.rects.add(new Rectangle(AREA.x, ly, 200, 32)); y += 18 + 32 + 10; }
             else {
                 boolean sw = r.kind == SWATCH;
-                int w = sw ? 36 : 112, h = sw ? 34 : 30, gap = sw ? 8 : 6, per = sw ? 8 : 5;
+                int w = sw ? 36 : 112, h = sw ? 28 : 26, gap = sw ? 8 : 6, per = sw ? 8 : 5;
                 int n = r.count();
                 for (int i = 0; i < n; i++) b.rects.add(new Rectangle(AREA.x + (i % per) * (w + gap), ly + (i / per) * (h + gap), w, h));
-                y += 20 + ((n + per - 1) / per) * (h + gap) + 4;
+                y += 18 + ((n + per - 1) / per) * (h + gap) + 2;
             }
             out.add(b);
         }
@@ -298,7 +298,7 @@ final class CustomizeScreen {
         g2.setFont(new Font("Arial", Font.BOLD, 11));
         g2.setColor(lock ? new Color(120, 135, 170) : Color.WHITE);
         String s = HudRenderer.fit(g2, text, r.width - 44);
-        g2.drawString(s, r.x + 10, r.y + 20);
+        g2.drawString(s, r.x + 10, r.y + 18);
         if (lock) padlock(g2, r.x + r.width - 16, r.y + r.height / 2);
         else if (sel) { g2.setColor(Color.WHITE); g2.setStroke(new BasicStroke(2.2f)); int cx = r.x + r.width - 16, cy = r.y + r.height / 2;
             g2.drawLine(cx - 5, cy, cx - 1, cy + 4); g2.drawLine(cx - 1, cy + 4, cx + 6, cy - 5); g2.setStroke(new BasicStroke(1f)); }

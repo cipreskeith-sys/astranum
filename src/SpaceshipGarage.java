@@ -166,6 +166,31 @@ public class SpaceshipGarage extends JPanel {
                 "An advanced deep-space exploration vessel with a prototype warp core.",
                 "WARP SCAN", "Reveals nearby pickups and briefly slows hazards.",
                 new Color(30, 34, 40), new Color(40, 205, 95), new Color(100, 255, 150), 4));
+        l.add(new ShipDef("nebula_sprinter", "NEBULA SPRINTER", Rarity.EPIC, 60000, false,
+                new int[]{300, 150, 240, 160},
+                "A sleek racer that leaves a trail of nebula dust at full throttle.",
+                "NOVA DASH", "Surge forward at top speed for a short burst.",
+                new Color(255, 140, 200), new Color(90, 40, 140), new Color(255, 200, 240), 5));
+        l.add(new ShipDef("plasma_hawk", "PLASMA HAWK", Rarity.RARE, 40000, false,
+                new int[]{230, 160, 250, 190},
+                "A long-winged hunter with quick turns and a sharp, focused engine.",
+                "TALON STRIKE", "Shots pierce through the next asteroid.",
+                new Color(40, 200, 160), new Color(15, 70, 70), new Color(120, 255, 220), 6));
+        l.add(new ShipDef("iron_titan", "IRON TITAN", Rarity.EPIC, 80000, false,
+                new int[]{170, 280, 150, 300},
+                "A heavy armoured gunship that takes a beating and keeps flying.",
+                "PLATE GUARD", "Block the next hazard and recover one heart.",
+                new Color(120, 125, 140), new Color(60, 60, 75), new Color(255, 150, 60), 7));
+        l.add(new ShipDef("aurora_wing", "AURORA WING", Rarity.RARE, 55000, false,
+                new int[]{240, 200, 200, 230},
+                "A graceful ice-blue glider wrapped in a shimmering light field.",
+                "AURORA VEIL", "Hazards pass through you for a few seconds.",
+                new Color(180, 230, 255), new Color(80, 120, 220), new Color(255, 240, 140), 8));
+        l.add(new ShipDef("phoenix", "PHOENIX", Rarity.LEGENDARY, 150000, false,
+                new int[]{280, 240, 290, 240},
+                "A legendary ship with flame-plated wings and the strongest engine in the fleet.",
+                "RISING FLAME", "Burns brighter at full power, boosting speed and acceleration.",
+                new Color(255, 110, 40), new Color(120, 20, 30), new Color(255, 220, 90), 9));
         CATALOG = java.util.Collections.unmodifiableList(l);
     }
 
@@ -1091,6 +1116,11 @@ public class SpaceshipGarage extends JPanel {
             case 2: fw = 0.7; span = 80; sweep = 72; break;
             case 3: fw = 1.25; span = 56; sweep = 22; break;
             case 4: fw = 0.95; span = 66; sweep = 30; break;
+            case 5: fw = 0.85; span = 74; sweep = 60; break;   // sprinter: swept, slim
+            case 6: fw = 1.0; span = 90; sweep = 80; break;    // hawk: long wings
+            case 7: fw = 1.3; span = 58; sweep = 18; break;    // titan: broad and heavy
+            case 8: fw = 0.95; span = 70; sweep = 48; break;   // aurora: balanced glider
+            case 9: fw = 1.1; span = 84; sweep = 64; break;    // phoenix: wide flame wings
             default: fw = 1.0; span = 62; sweep = 40;
         }
         Color P = d.primary, S = d.secondary, A = d.accent;
