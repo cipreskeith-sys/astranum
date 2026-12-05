@@ -113,17 +113,25 @@ final class AccountScreen {
     private void drawCard(Graphics2D g2, Account a, Color th) {
         PilotArt.drawPortrait(g2, avatar, frame, th, 210, 170, 62);
 
+        // Big name: the display name (the one shown on the main menu card)
         g2.setFont(new Font("Arial", Font.BOLD, 26));
         g2.setColor(Color.WHITE);
-        center(g2, HudRenderer.fit(g2, game.p1Name, 320), 210, 262);
+        center(g2, HudRenderer.fit(g2, a.getDisplayName(), 320), 210, 262);
+
+        // Small line: the login username, so the account is still identifiable
+        g2.setFont(new Font("Arial", Font.PLAIN, 13));
+        g2.setColor(new Color(150, 190, 230));
+        String login = a.canSaveProgress() ? "@" + a.getUsername() : "GUEST SESSION";
+        center(g2, HudRenderer.fit(g2, login, 320), 210, 280);
+
         g2.setFont(new Font("Arial", Font.BOLD, 16));
         g2.setColor(th);
-        center(g2, PilotArt.TITLES[title], 210, 286);
+        center(g2, PilotArt.TITLES[title], 210, 302);
         g2.setFont(new Font("Arial", Font.PLAIN, 12));
         g2.setColor(new Color(170, 190, 230));
-        center(g2, "RANK: " + a.getRankTitle().toUpperCase(), 210, 306);
+        center(g2, "RANK: " + a.getRankTitle().toUpperCase(), 210, 320);
         g2.setColor(PilotArt.alpha(th, 70));
-        g2.drawLine(50, 320, 370, 320);
+        g2.drawLine(50, 330, 370, 330);
 
         String[][] rows = {
             {"USERNAME", a.canSaveProgress() ? a.getUsername() : "-"},
@@ -136,7 +144,7 @@ final class AccountScreen {
             {"STARS COLLECTED", "" + (a.getTotalStars() + Math.max(0, game.starsCollected - game.starsReported))}
         };
         for (int i = 0; i < rows.length; i++) {
-            int y = 344 + i * 22;
+            int y = 352 + i * 22;
             g2.setFont(new Font("Arial", Font.BOLD, 12));
             g2.setColor(new Color(150, 210, 255));
             g2.drawString(rows[i][0], 52, y);

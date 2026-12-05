@@ -176,8 +176,18 @@ public class MainMenuRenderer {
         AffineTransform old = g2.getTransform();
         g2.translate(80, top);
         g2.scale(sc, sc);
-        game.drawSpaceship(g2, 0, 0, true, game.p1Suit, game.p1Visor);
+        game.drawSpaceship(g2, 0, 0, true, accountSuit(), accountVisor());
         g2.setTransform(old);
+    }
+
+    /** Suit color of the signed-in pilot, or the local P1 color for guests. */
+    private Color accountSuit(){
+        return game.account != null ? new Color(game.account.getSuitRGB(), true) : game.p1Suit;
+    }
+
+    /** Visor color of the signed-in pilot, or the local P1 color for guests. */
+    private Color accountVisor(){
+        return game.account != null ? new Color(game.account.getVisorRGB(), true) : game.p1Visor;
     }
 
     // ============================================================
@@ -329,8 +339,9 @@ public class MainMenuRenderer {
 
     void pilotBadge(Graphics2D g2){
         Account a = game.account;
-        if (a == null) return;
-        Color th = PilotArt.theme(a.getTheme());
+        boolean signedIn = a != null;
+        String name = signedIn ? a.getDisplayName() : "GUEST PILOT";
+        Color th = signedIn ? PilotArt.theme(a.getTheme()) : new Color(170, 190, 230);
         Rectangle card = new Rectangle(ASTRANUM.GW - 268, 8, 256, 70);
 
         g2.setPaint(new GradientPaint(card.x, card.y, new Color(8, 22, 70, 235),
@@ -344,17 +355,20 @@ public class MainMenuRenderer {
         g2.drawRoundRect(card.x, card.y, card.width, card.height, 22, 22);
         g2.setStroke(new BasicStroke(1f));
 
-        PilotArt.drawPortrait(g2, a.getAvatar(), a.getFrame(), th, card.x + 36, card.y + card.height / 2.0, 24);
+        if (signedIn)
+            PilotArt.drawPortrait(g2, a.getAvatar(), a.getFrame(), th, card.x + 36, card.y + card.height / 2.0, 24);
+        else
+            game.look1.drawAvatar(g2, card.x + 36, card.y + card.height / 2.0, 24, game.p1Visor);
 
         g2.setFont(new Font("Arial", Font.BOLD, 15));
         g2.setColor(Color.WHITE);
-        g2.drawString(HudRenderer.fit(g2, a.getDisplayName(), card.width - 84), card.x + 72, card.y + 28);
+        g2.drawString(HudRenderer.fit(g2, name, card.width - 84), card.x + 72, card.y + 28);
         g2.setFont(new Font("Arial", Font.BOLD, 11));
         g2.setColor(th);
-        g2.drawString(PilotArt.TITLES[a.getPilotTitle()], card.x + 72, card.y + 46);
+        g2.drawString(signedIn ? PilotArt.TITLES[a.getPilotTitle()] : "NO ACCOUNT", card.x + 72, card.y + 46);
         g2.setFont(new Font("Arial", Font.PLAIN, 10));
         g2.setColor(new Color(170, 190, 230));
-        g2.drawString("RANK: " + a.getRankTitle().toUpperCase(), card.x + 72, card.y + 60);
+        g2.drawString("RANK: " + (signedIn ? a.getRankTitle().toUpperCase() : "CADET"), card.x + 72, card.y + 60);
     }
 
     void footer(Graphics2D g2){

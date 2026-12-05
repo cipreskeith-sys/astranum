@@ -32,6 +32,7 @@ final class CustomizeScreen {
     private static final String[] R_PART = {null, "S20", "L3", "G2"};
     private static final String[] R_GLOW = {null, null, "S50", "L5"};
     private static final String[] R_AVATAR = {null, "S10", "L2", "L3", "G1", "G3"};
+    private static final String[] R_SHIP = {null, null, null, null, null};   // identity marks the garage-ownership rule
 
     private static final class Row {
         final String label; final int kind; final Color[] colors; final String[] names, req;
@@ -48,12 +49,14 @@ final class CustomizeScreen {
     int tab = 0;
     private Point mouse = new Point(-1, -1);
     private String note = ""; private int noteUntil = 0;
+    private boolean[] ownedShips = new boolean[PlayerLook.SHIP_NAMES.length];
     private PlayerLook snap1, snap2; private Color sSuit1, sSuit2, sVisor1, sVisor2; private String sName1, sName2;
 
     CustomizeScreen(ASTRANUM game) { this.game = game; }
 
     // ---------------- open / back / reset ----------------
     void open() {
+        ownedShips = game.ownedShipFlags();
         game.profileEditing = 1; tab = 0; note = "";
         snap1 = game.look1.copy(); snap2 = game.look2.copy();
         sSuit1 = game.p1Suit; sSuit2 = game.p2Suit; sVisor1 = game.p1Visor; sVisor2 = game.p2Visor;
@@ -96,7 +99,13 @@ final class CustomizeScreen {
         s.level = game.unlockedLevel; s.guardians = game.guardiansDefeated;
         return s;
     }
-    private boolean locked(Row r, int idx) { return r.req != null && !PlayerLook.unlocked(r.req[idx], stats()); }
+    private boolean locked(Row r, int idx) {
+        if (r.req == R_SHIP) return !ownedShips[idx];
+        return r.req != null && !PlayerLook.unlocked(r.req[idx], stats());
+    }
+    private String lockTip(Row r, int i) {
+        return r.req == R_SHIP ? "BUY THIS SHIP IN THE GARAGE FIRST" : "LOCKED  -  " + PlayerLook.lockText(r.req[i]);
+    }
     private static int indexOf(Color[] a, Color c) { for (int i = 0; i < a.length; i++) if (a[i].equals(c)) return i; return -1; }
 
     private Row lookSw(String label, int idx, Color[] c, String[] req) {
@@ -109,6 +118,11 @@ final class CustomizeScreen {
         boolean p1 = game.profileEditing == 1;
         return new Row(label, SWATCH, ASTRANUM.VISOR_COLORS, null, R_VISOR, () -> indexOf(ASTRANUM.VISOR_COLORS, visor()),
             x -> { if (p1) game.p1Visor = ASTRANUM.VISOR_COLORS[x]; else game.p2Visor = ASTRANUM.VISOR_COLORS[x]; }, null);
+    }
+    private Row shipRow() {
+        PlayerLook L = look();
+        return new Row("SHIP CHOICE", CHIP, null, PlayerLook.SHIP_NAMES, R_SHIP,
+            () -> L.v[PlayerLook.SHIP], x -> L.v[PlayerLook.SHIP] = x, null);
     }
     private Row suitRow() {
         boolean p1 = game.profileEditing == 1;
@@ -138,7 +152,8 @@ final class CustomizeScreen {
                 lookCh("BADGE", PlayerLook.BADGE, PlayerLook.BADGES, R_BADGE)};
             case 4: {
                 ArrayList<Row> l = new ArrayList<>();
-                if (game.profileEditing == 1) l.add(lookCh("ROCKET", PlayerLook.GARAGE, PlayerLook.SHIP_MODE, null));
+                l.add(lookCh("ROCKET", PlayerLook.GARAGE, PlayerLook.SHIP_MODE, null));
+                l.add(shipRow());
                 l.add(lookSw("ROCKET BODY COLOR", PlayerLook.BODY, ASTRANUM.SUIT_COLORS, R_COLOR));
                 l.add(lookCh("ROCKET SKIN", PlayerLook.SKIN, PlayerLook.SKINS, R_SKIN));
                 l.add(visorRow("COCKPIT GLOW"));
@@ -155,13 +170,14 @@ final class CustomizeScreen {
         List<Box> out = new ArrayList<>();
         int y = AREA.y;
         for (Row r : rows) {
-            Box b = new Box(); b.row = r; b.y = y; int ly = y + 22;
-            if (r.kind == NAME) { b.rects.add(new Rectangle(AREA.x, ly, 200, 38)); y += 22 + 38 + 16; }
+            Box b = new Box(); b.row = r; b.y = y; int ly = y + 20;
+            if (r.kind == NAME) { b.rects.add(new Rectangle(AREA.x, ly, 200, 36)); y += 20 + 36 + 14; }
             else {
-                int w = r.kind == SWATCH ? 38 : 112, h = r.kind == SWATCH ? 38 : 34, gap = r.kind == SWATCH ? 10 : 8, per = r.kind == SWATCH ? 8 : 5;
+                boolean sw = r.kind == SWATCH;
+                int w = sw ? 36 : 112, h = sw ? 34 : 30, gap = sw ? 8 : 6, per = sw ? 8 : 5;
                 int n = r.count();
                 for (int i = 0; i < n; i++) b.rects.add(new Rectangle(AREA.x + (i % per) * (w + gap), ly + (i / per) * (h + gap), w, h));
-                y += 22 + ((n + per - 1) / per) * (h + gap) + 6;
+                y += 20 + ((n + per - 1) / per) * (h + gap) + 4;
             }
             out.add(b);
         }
@@ -181,7 +197,7 @@ final class CustomizeScreen {
             for (int i = 0; i < b.rects.size(); i++) {
                 if (!b.rects.get(i).contains(p)) continue;
                 if (b.row.kind == NAME) { game.renameCurrentPlayer(); return; }
-                if (locked(b.row, i)) { setNote("LOCKED  -  " + PlayerLook.lockText(b.row.req[i])); SoundFX.play(SoundFX.wrong); return; }
+                if (locked(b.row, i)) { setNote(lockTip(b.row, i)); SoundFX.play(SoundFX.wrong); return; }
                 if (b.row.blocked != null && b.row.blocked.test(i)) { setNote("ALREADY USED BY THE OTHER PLAYER"); SoundFX.play(SoundFX.wrong); return; }
                 b.row.set.accept(i); click(); return;
             }
@@ -211,7 +227,7 @@ final class CustomizeScreen {
         String tip = null; Color tipColor = new Color(255, 215, 90);
         for (Box b : layout(rows())) {
             g2.setFont(new Font("Arial", Font.BOLD, 14)); g2.setColor(new Color(150, 215, 255));
-            g2.drawString(b.row.label, AREA.x, b.y + 15);
+            g2.drawString(b.row.label, AREA.x, b.y + 14);
             for (int i = 0; i < b.rects.size(); i++) {
                 Rectangle r = b.rects.get(i);
                 boolean hov = r.contains(mouse), lock = b.row.kind != NAME && locked(b.row, i);
@@ -220,7 +236,7 @@ final class CustomizeScreen {
                 if (b.row.kind == NAME) nameButton(g2, r, hov);
                 else if (b.row.kind == SWATCH) swatch(g2, r, b.row.colors[i], sel, hov, lock, blocked);
                 else chip(g2, r, b.row.names[i], sel, hov, lock);
-                if (hov && lock) tip = "LOCKED  -  " + PlayerLook.lockText(b.row.req[i]);
+                if (hov && lock) tip = lockTip(b.row, i);
                 else if (hov && blocked) { tip = "ALREADY USED BY THE OTHER PLAYER"; tipColor = new Color(255, 140, 140); }
             }
         }
@@ -281,8 +297,8 @@ final class CustomizeScreen {
         g2.setStroke(new BasicStroke(sel ? 2.4f : 1.4f)); g2.drawRoundRect(r.x, r.y, r.width, r.height, 14, 14); g2.setStroke(new BasicStroke(1f));
         g2.setFont(new Font("Arial", Font.BOLD, 11));
         g2.setColor(lock ? new Color(120, 135, 170) : Color.WHITE);
-        String s = HudRenderer.fit(g2, text, r.width - 32);
-        g2.drawString(s, r.x + 10, r.y + 21);
+        String s = HudRenderer.fit(g2, text, r.width - 44);
+        g2.drawString(s, r.x + 10, r.y + 20);
         if (lock) padlock(g2, r.x + r.width - 16, r.y + r.height / 2);
         else if (sel) { g2.setColor(Color.WHITE); g2.setStroke(new BasicStroke(2.2f)); int cx = r.x + r.width - 16, cy = r.y + r.height / 2;
             g2.drawLine(cx - 5, cy, cx - 1, cy + 4); g2.drawLine(cx - 1, cy + 4, cx + 6, cy - 5); g2.setStroke(new BasicStroke(1f)); }
@@ -347,8 +363,9 @@ final class CustomizeScreen {
         AffineTransform old = g2.getTransform();
         g2.translate(rcx - 36 * sc, rcy - 21 * sc); g2.scale(sc, sc);
         L.drawGlow(g2, 0, 0, 72, 42, game.frameCount);
-        boolean garage = p == 1 && L.v[PlayerLook.GARAGE] == 1;
-        if (garage) { g2.setTransform(old); SpaceshipGarage.drawShip(g2, game.equippedShip, rcx, rcy, 72 * sc / 250.0, game.frameCount / 60.0); }
+        SpaceshipGarage.ShipDef sd = PlayerLook.shipDef(L.v[PlayerLook.SHIP]);
+        boolean garage = L.v[PlayerLook.GARAGE] == 1;
+        if (garage) { g2.setTransform(old); SpaceshipGarage.drawShip(g2, sd, rcx, rcy, 72 * sc / 250.0, game.frameCount / 60.0); }
         else L.drawRocket(g2, 0, 0, visor(), game.frameCount, true);
         g2.setTransform(old);
         double rear = rcx - 36 * sc - 40;                           // trail preview behind the engine
@@ -363,7 +380,7 @@ final class CustomizeScreen {
 
         g2.setFont(new Font("Arial", Font.BOLD, 13)); g2.setColor(new Color(200, 225, 255));
         g2.drawString("SUIT: " + PlayerLook.SUIT_STYLES[L.v[PlayerLook.SUIT_STYLE]] + " \u2022 " + PlayerLook.PATTERNS[L.v[PlayerLook.PATTERN]], R.x + 22, R.y + R.height - 36);
-        String rk = garage ? "GARAGE SHIP" : PlayerLook.SKINS[L.v[PlayerLook.SKIN]] + " SKIN";
+        String rk = garage ? sd.name : PlayerLook.SKINS[L.v[PlayerLook.SKIN]] + " SKIN";
         g2.drawString("ROCKET: " + rk + " \u2022 " + PlayerLook.FLAME_NAMES[L.v[PlayerLook.FLAME]] + " FLAME", R.x + 22, R.y + R.height - 16);
     }
 }

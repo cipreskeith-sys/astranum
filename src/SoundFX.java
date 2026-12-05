@@ -81,7 +81,7 @@ public final class SoundFX {
         }
     }
 
-    private static final Theme MENU_T = new Theme(60, MAJOR, 100, new int[]{0, 5, 3, 4}, 0, false, 0.9, 0, false, 8);
+    private static final Theme MENU_T = new Theme(62, LYDIAN, 104, new int[]{0, 4, 5, 3}, 1, false, 0.9, 3, false, 16);
     private static final Theme GARAGE_T = new Theme(57, DORIAN, 88, new int[]{0, 3, 4, 0}, 2, false, 0.8, 0, false, 8);
     private static final Theme COOP_T = new Theme(62, MAJOR, 126, new int[]{0, 4, 5, 3}, 0, true, 0.8, 0, false, 8);
     private static final Theme VICTORY_T = new Theme(60, MAJOR, 120, new int[]{0, 3, 4, 0}, 0, true, 0.9, 2, true, 8);
@@ -567,6 +567,7 @@ public final class SoundFX {
             double t0 = b * bar;
             int d = t.chords[b % t.chords.length];
             int[] triad = {note(t, d), note(t, d + 2), note(t, d + 4)};
+            if (t.style == 3) { cosmicBar(base, lift, t, d, b, t0, bar, beat); continue; }
 
             for (int m : triad) pad(base, t0, bar * 1.02, freq(m), 0.10 * t.pad);
             bass(base, t0, beat * 1.9, freq(triad[0] - 12), 0.45);
@@ -589,6 +590,49 @@ public final class SoundFX {
         }
         normalize(new float[][]{base, lift}, 0.8f);
         return new float[][]{base, lift};
+    }
+
+    /** The main menu soundtrack: shimmering pads, a soft bass pulse, a cosmic melody, sparkles and a light beat. */
+    private static void cosmicBar(float[] base, float[] lift, Theme t, int d, int b,
+                                  double t0, double bar, double beat) {
+        int[] triad = {note(t, d), note(t, d + 2), note(t, d + 4)};
+
+        // Shimmering pads: each chord note is doubled slightly out of tune for an airy, wide sound.
+        for (int m : triad) {
+            pad(base, t0, bar * 1.02, freq(m), 0.07);
+            pad(base, t0, bar * 1.02, freq(m) * 1.006, 0.05);
+        }
+        // A faint space wash between chords.
+        noiseBurst(base, t0, bar, 0.02, 0.015);
+
+        // Gentle bass pulse on beats 1 and 3.
+        bass(base, t0, beat * 1.9, freq(triad[0] - 12), 0.30);
+        bass(base, t0 + 2 * beat, beat * 1.9, freq(triad[0] - 12), 0.26);
+
+        // Soft arpeggio, played in the base layer.
+        int[] order = {0, 1, 2, 1, 0, 2, 1, 2};
+        for (int s = 0; s < 8; s++) {
+            pluck(base, t0 + s * beat / 2, beat * 0.9, freq(triad[order[s]] + 12), 0.06, 0.3);
+        }
+
+        // Cosmic melody: a phrase that shifts every bar, with a rest on odd bars so it can breathe.
+        int[] shape = {0, 2, 4, 2, 5, 4, 2, 1};
+        for (int s = 0; s < 4; s++) {
+            if (b % 2 == 1 && s == 3) continue;
+            int deg = d + shape[(2 * s + b) % shape.length] + 7;
+            pluck(lift, t0 + s * beat, beat * 1.6, freq(note(t, deg)), 0.10, 0.8);
+        }
+
+        // Sparkles that catch the light on the off-beats.
+        bell(lift, t0 + 1.5 * beat, beat * 2, freq(triad[2] + 24), 0.05);
+        bell(lift, t0 + 3.5 * beat, beat * 1.5, freq(triad[1] + 24), 0.04);
+
+        // Light, friendly beat that stays under the melody.
+        kick(lift, t0, 0.22);
+        kick(lift, t0 + 2 * beat, 0.22);
+        snare(lift, t0 + beat, 0.09);
+        snare(lift, t0 + 3 * beat, 0.09);
+        for (int k = 0; k < 8; k++) hat(lift, t0 + k * beat / 2, 0.025);
     }
 
     private static void arpeggio(float[] dst, Theme t, int[] triad, double t0, double bar) {

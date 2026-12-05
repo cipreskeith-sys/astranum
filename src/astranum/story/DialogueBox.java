@@ -7,39 +7,40 @@ import javax.swing.Timer;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.Composite;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GradientPaint;
-import java.awt.Polygon;
-import java.awt.RadialGradientPaint;
+import java.awt.LinearGradientPaint;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
+import java.awt.geom.QuadCurve2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.function.IntConsumer;
 
 /**
- * The story scene. Eli is drawn on the left, NOVA's hologram sits above the panel on the right, and the dialogue
- * panel has its own band on the right, so nothing overlaps. Each line is spoken through VoiceService: the text types
- * out in step with the audio, the mouth and sound wave follow the real loudness, and SKIP ends the scene at once.
+ * The story scene. Only the current speaker is on screen: Eli when he speaks, NOVA when NOVA speaks.
+ * When the speaker changes, the outgoing character fades out completely before the incoming one fades in,
+ * so they never share the screen. NOVA's beam runs to the panel while NOVA is shown.
  */
 public class DialogueBox extends JPanel {
 
     public enum Expression { HAPPY, CONFUSED, SURPRISED, WORRIED, EXCITED, DISAPPOINTED, DETERMINED }
 
-    /** Who is talking. Eli is shown on the left, NOVA as a hologram on the right. */
+    /** Who is talking. Only this character is on screen. */
     public enum Speaker { ELI, NOVA }
 
     /** One line of dialogue, optionally with answer choices. A line without a speaker is NOVA's. */
@@ -67,20 +68,19 @@ public class DialogueBox extends JPanel {
     private static final int FRAME_MS = 30;
     /** How long a line waits for its voice before it types out with no audio (about 3.6 seconds). */
     private static final int VOICE_WAIT_FRAMES = 120;
+    /** Presence change per frame during a speaker switch: about half a second for a full fade. */
+    private static final float PRESENCE_STEP = 0.07f;
 
-    private static final int ELI_X = 24;
-    private static final int PANEL_X = 440;
-    private static final int PANEL_W = 620;
-    private static final int PANEL_H = 230;
-    private static final int PANEL_BOTTOM = 26;
+    private static final int PANEL_H = 222, PANEL_BOTTOM = 22, PANEL_MAX_W = 640, MARGIN = 24;
+    private static final double REF_W = 1100, REF_H = 650;
 
-    private static final Color CYAN = new Color(70, 220, 255);
-    private static final Color GOLD = new Color(255, 215, 60);
+    private static final Color CYAN = new Color(80, 220, 255);
+    private static final Color GOLD = new Color(255, 214, 80);
     private static final Color TEXT = new Color(236, 244, 255);
     private static final Font NAME_FONT = new Font("Arial", Font.BOLD, 17);
     private static final Font TAG_FONT = new Font("Arial", Font.ITALIC, 13);
-    private static final Font BODY_FONT = new Font("Arial", Font.PLAIN, 17);
-    private static final Font SMALL_BODY_FONT = new Font("Arial", Font.PLAIN, 15);
+    private static final Font BODY_FONT = new Font("Arial", Font.PLAIN, 19);
+    private static final Font SMALL_BODY_FONT = new Font("Arial", Font.PLAIN, 17);
     private static final Font HINT_FONT = new Font("Arial", Font.BOLD, 12);
 
     private static final Set<String> PLACES = Set.of(
@@ -91,17 +91,16 @@ public class DialogueBox extends JPanel {
 
     private final EliPortrait eli = new EliPortrait();
     private final NovaHologram nova = new NovaHologram();
-    private final JButton skipButton = new JButton("SKIP");
+    private final StoryBackdrop backdrop = new StoryBackdrop();
+    private final JButton skipButton = new JButton("SKIP \u00BB");
+    private final JButton continueButton = new JButton("CONTINUE \u00BB");
     private final JPanel choicePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
     private final Timer frameTimer = new Timer(FRAME_MS, e -> onFrame());
-    private final Random rnd = new Random(7);
-    private final double[][] motes = new double[36][4];
 
     private List<Line> lines = List.of();
     private int index;
     private int frame;
     private boolean closing;
-    private boolean novaAppeared;
     private boolean typing;
     private boolean waitingVoice;
     private boolean waitingForChoice;
@@ -110,6 +109,10 @@ public class DialogueBox extends JPanel {
     private int charPos;
     private double charsPerFrame = 0.9;
     private float sceneAlpha;
+    private float panelReveal;   // 0..1, the panel eases in once per scene
+    private float lineFade;      // 0..1, each new line's text eases in
+    private Speaker shown = Speaker.NOVA;   // the one character currently on screen
+    private float presence;                 // 0..1, how present the shown character is
     private double smoothed;
     private boolean speakingNow;
     private Future<VoiceService.Speech> pending;
@@ -127,15 +130,12 @@ public class DialogueBox extends JPanel {
         skipButton.addActionListener(e -> beginClose());
         add(skipButton);
 
+        styleButton(continueButton, 14);
+        continueButton.addActionListener(e -> advance());
+        add(continueButton);
+
         choicePanel.setOpaque(false);
         add(choicePanel);
-
-        for (double[] m : motes) {
-            m[0] = rnd.nextDouble();
-            m[1] = rnd.nextDouble();
-            m[2] = 0.0012 + rnd.nextDouble() * 0.0025;
-            m[3] = 1 + rnd.nextInt(2);
-        }
 
         addMouseListener(new MouseAdapter() {
             @Override
@@ -169,11 +169,17 @@ public class DialogueBox extends JPanel {
         onChoice = choiceHandler == null ? i -> { } : choiceHandler;
         onFinished = finishedHandler == null ? () -> { } : finishedHandler;
         index = 0;
-        novaAppeared = false;
         sceneAlpha = 0f;
+        panelReveal = 0f;
+        presence = 0f;
+        shown = lines.isEmpty() ? Speaker.NOVA : lines.get(0).speaker;
+        smoothed = 0;
         nova.hide();
+        nova.appear();
         eli.enter();
-        for (Line line : lines) VoiceService.request(voiceOf(line), line.text);   // prepare every voice in the background
+        eli.setDim(false);
+        nova.setDim(false);
+        for (Line line : lines) VoiceService.request(voiceOf(line), line.text);
         setVisible(true);
         layoutChildren();
         frameTimer.start();
@@ -191,7 +197,7 @@ public class DialogueBox extends JPanel {
         return isVisible();
     }
 
-    /** Click or key press: finish the text if it is still typing, otherwise go to the next line. */
+    /** Click, key press or CONTINUE: finish the text if it is still typing, otherwise go to the next line. */
     public void advance() {
         if (!isVisible() || closing || waitingForChoice) return;
         if (waitingVoice) {
@@ -217,17 +223,16 @@ public class DialogueBox extends JPanel {
         waitFrames = 0;
         charPos = 0;
         charAcc = 0;
+        lineFade = 0f;
         waitingForChoice = false;
         choicePanel.removeAll();
-        choicePanel.revalidate();
-        choicePanel.repaint();
 
         pending = VoiceService.request(voiceOf(line), line.text);
         eli.setExpression(line.expression);
         nova.setTint(tintFor(line.expression));
-        boolean eliSpeaks = line.speaker == Speaker.ELI;
-        eli.setDim(!eliSpeaks);
-        nova.setDim(eliSpeaks);
+        updateButtons();
+        choicePanel.revalidate();
+        repaint();
     }
 
     private void beginTyping() {
@@ -247,11 +252,7 @@ public class DialogueBox extends JPanel {
             double frames = Math.max(1, spoken.durationMs() / (double) FRAME_MS);
             charsPerFrame = Math.max(0.2, line.text.length() / frames);   // text finishes with the audio
         } else {
-            charsPerFrame = 0.9;                                          // silent text: about 30 characters a second
-        }
-        if (line.speaker == Speaker.NOVA && !novaAppeared) {
-            nova.appear();
-            novaAppeared = true;
+            charsPerFrame = 0.9;
         }
     }
 
@@ -264,11 +265,10 @@ public class DialogueBox extends JPanel {
             return;
         }
         sceneAlpha = Math.min(1f, sceneAlpha + 0.07f);
+        panelReveal += (1f - panelReveal) * 0.1f;
+        lineFade += (1f - lineFade) * 0.12f;
         eli.tick();
         nova.tick();
-        eli.setFade(sceneAlpha);
-        nova.setFade(sceneAlpha);
-        moveMotes();
 
         if (waitingVoice) {
             waitFrames++;
@@ -281,10 +281,11 @@ public class DialogueBox extends JPanel {
             if (charPos >= length) completeTyping();
         }
         updateSpeaking();
+        updatePresence();
         repaint();
     }
 
-    /** Reads the live loudness of the voice and moves the mouth, sound wave and expression to match. */
+    /** Reads the live loudness of the voice and drives the mouth, waveform and NOVA's pulse. */
     private void updateSpeaking() {
         Line line = lines.get(index);
         boolean eliSpeaks = line.speaker == Speaker.ELI;
@@ -302,11 +303,30 @@ public class DialogueBox extends JPanel {
         nova.setSpeaking(!eliSpeaks && talking);
     }
 
+    /**
+     * Only one character is ever on screen. When the speaker changes, the shown character fades out
+     * completely first; only then does the new speaker take the spot and fade in.
+     */
+    private void updatePresence() {
+        if (lines.isEmpty()) return;
+        Speaker want = lines.get(index).speaker;
+        if (want == shown) {
+            presence = Math.min(1f, presence + PRESENCE_STEP);
+        } else {
+            presence = Math.max(0f, presence - PRESENCE_STEP);
+            if (presence <= 0f) shown = want;
+        }
+        boolean eliShown = shown == Speaker.ELI;
+        eli.setFade(eliShown ? sceneAlpha * presence : 0f);
+        nova.setFade(eliShown ? 0f : sceneAlpha * presence);
+    }
+
     private void completeTyping() {
         typing = false;
         charPos = currentText().length();
         Line line = lines.get(index);
         if (!line.choices.isEmpty()) showChoices(line);
+        updateButtons();
     }
 
     private void showChoices(Line line) {
@@ -341,6 +361,7 @@ public class DialogueBox extends JPanel {
         waitingForChoice = false;
         choicePanel.removeAll();
         closeAction = onFinished;
+        updateButtons();
     }
 
     private void finishNow() {
@@ -354,11 +375,21 @@ public class DialogueBox extends JPanel {
         waitingVoice = false;
         waitingForChoice = false;
         sceneAlpha = 0f;
+        panelReveal = 0f;
+        presence = 0f;
         choicePanel.removeAll();
         setVisible(false);
         Runnable done = closeAction;
         closeAction = () -> { };
         done.run();
+    }
+
+    /** Shows SKIP while the scene runs, CONTINUE between lines, and the answers when a choice is waiting. */
+    private void updateButtons() {
+        boolean live = isVisible() && !closing && !lines.isEmpty();
+        skipButton.setVisible(live);
+        continueButton.setVisible(live && !waitingForChoice);
+        choicePanel.setVisible(live && waitingForChoice);
     }
 
     private String currentText() {
@@ -372,9 +403,9 @@ public class DialogueBox extends JPanel {
     private static Color tintFor(Expression e) {
         switch (e) {
             case WORRIED:
-            case DISAPPOINTED: return new Color(255, 170, 80);
-            case DETERMINED: return new Color(200, 120, 255);
-            default: return CYAN;
+            case DISAPPOINTED: return new Color(255, 180, 110);
+            case DETERMINED:   return new Color(170, 130, 255);
+            default:           return CYAN;
         }
     }
 
@@ -382,21 +413,34 @@ public class DialogueBox extends JPanel {
         b.setFocusable(false);
         b.setFont(new Font("Arial", Font.BOLD, size));
         b.setForeground(TEXT);
-        b.setBackground(new Color(16, 38, 96));
+        b.setBackground(new Color(14, 34, 92));
         b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(CYAN, 1),
+                BorderFactory.createLineBorder(new Color(90, 220, 255, 200), 1),
                 BorderFactory.createEmptyBorder(5, 14, 5, 14)));
     }
 
-    private int panelTop(int h) {
-        return h - PANEL_BOTTOM - PANEL_H;
+    /** Scale for the characters. Based on the 1100x650 game canvas, clamped so they never get too small or large. */
+    private static double scale(int w, int h) {
+        return Math.max(0.7, Math.min(1.15, Math.min(w / REF_W, h / REF_H)));
+    }
+
+    /** The panel is right-aligned and scales with the window width, with a fixed height. */
+    private static Rectangle panelBounds(int w, int h) {
+        int pw = Math.min(PANEL_MAX_W, (int) (w * 0.58));
+        return new Rectangle(w - pw - MARGIN, h - PANEL_H - PANEL_BOTTOM, pw, PANEL_H);
+    }
+
+    /** The single spot on the left where whichever character is speaking appears. */
+    private static Point2D speakerSpot(int w, int h, double k) {
+        return new Point2D.Double(w * 0.02 + 160 * k, h - 260 * k);
     }
 
     private void layoutChildren() {
-        if (skipButton == null || choicePanel == null) return;
-        int py = panelTop(getHeight());
-        skipButton.setBounds(PANEL_X + PANEL_W - 100, py + 14, 80, 26);
-        choicePanel.setBounds(PANEL_X + 24, py + PANEL_H - 52, PANEL_W - 48, 36);
+        if (skipButton == null || continueButton == null || choicePanel == null) return;
+        Rectangle p = panelBounds(getWidth(), getHeight());
+        skipButton.setBounds(p.x + p.width - 124, p.y + 14, 104, 30);
+        continueButton.setBounds(p.x + p.width - 218, p.y + p.height - 48, 194, 34);
+        choicePanel.setBounds(p.x + 24, p.y + p.height - 48, p.width - 48, 36);
     }
 
     @Override
@@ -406,148 +450,197 @@ public class DialogueBox extends JPanel {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         int w = getWidth();
         int h = getHeight();
+        double k = scale(w, h);
 
-        g.setComposite(alpha(sceneAlpha));
-        paintScrim(g, w, h);
-        paintMotes(g, w, h);
-        eli.draw(g, ELI_X, h - EliPortrait.H - 12);
-        nova.draw(g, PANEL_X + PANEL_W - NovaHologram.W - 24, panelTop(h) - NovaHologram.H - 16);
-        if (!lines.isEmpty()) paintPanel(g);
+        g.setComposite(composite(sceneAlpha));
+        backdrop.draw(g, w, h, frame);
+
+        boolean anyoneShown = !lines.isEmpty() && presence > 0.01f;
+        if (anyoneShown && shown == Speaker.ELI) {
+            Graphics2D eg = (Graphics2D) g.create();
+            eg.translate(w * 0.02, h - (EliPortrait.H + 20) * k);
+            eg.scale(k, k);
+            eli.draw(eg, 0, 0);
+            eg.dispose();
+        }
+
+        Point2D spot = speakerSpot(w, h, k);
+        if (anyoneShown && shown == Speaker.NOVA) {
+            Graphics2D ng = (Graphics2D) g.create();
+            ng.translate(spot.getX(), spot.getY());
+            ng.scale(k, k);
+            nova.draw(ng, -NovaHologram.W / 2, -NovaHologram.H / 2);
+            ng.dispose();
+            if (!lines.isEmpty()) {
+                Rectangle p = panelBounds(w, h);
+                if (panelReveal > 0.01f) transmission(g, spot, k, p);
+            }
+        }
+
+        if (!lines.isEmpty()) paintPanel(g, panelBounds(w, h));
         g.dispose();
     }
 
-    private void paintScrim(Graphics2D g, int w, int h) {
-        g.setPaint(new GradientPaint(0, h - 360, new Color(4, 8, 30, 0), 0, h, new Color(4, 8, 30, 215)));
-        g.fillRect(0, h - 360, w, 360);
-        g.setPaint(new RadialGradientPaint(new Point2D.Double(w * 0.6, h), 520f, new float[]{0f, 1f},
-                new Color[]{new Color(120, 60, 220, 55), new Color(120, 60, 220, 0)}));
-        g.fillRect(0, h - 360, w, 360);
-    }
+    /** A light beam from NOVA's projector base to the panel, with pulses travelling along it. */
+    private void transmission(Graphics2D g, Point2D spot, double k, Rectangle p) {
+        double x0 = spot.getX(), y0 = spot.getY() + 140 * k;
+        double x1 = p.x, y1 = p.y + p.height * 0.5;
+        double cx = (x0 + x1) / 2, cy = y0 + 40;
+        QuadCurve2D.Double curve = new QuadCurve2D.Double(x0, y0, cx, cy, x1, y1);
 
-    private void paintMotes(Graphics2D g, int w, int h) {
-        for (int i = 0; i < motes.length; i++) {
-            double[] m = motes[i];
-            int a = (int) (70 + 60 * Math.sin(frame * 0.09 + i));
-            g.setColor(new Color(190, 230, 255, Math.max(0, Math.min(255, a))));
-            double s = m[3];
-            g.fill(new Ellipse2D.Double(m[0] * w, h * (0.45 + 0.55 * m[1]), s, s));
+        Composite old = g.getComposite();
+        g.setComposite(composite(sceneAlpha * panelReveal * presence));
+        g.setPaint(new LinearGradientPaint(new Point2D.Double(x0, y0), new Point2D.Double(x1, y1),
+                new float[]{0f, 1f}, new Color[]{alpha(CYAN, 30), alpha(CYAN, 120)}));
+        g.setStroke(new BasicStroke(1.4f));
+        g.draw(curve);
+        for (int i = 0; i < 3; i++) {
+            double t = (frame * 0.008 + i / 3.0) % 1.0;
+            double px = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * cx + t * t * x1;
+            double py = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * cy + t * t * y1;
+            g.setColor(alpha(CYAN, (int) (210 * Math.sin(Math.PI * t))));
+            g.fill(new Ellipse2D.Double(px - 2.5, py - 2.5, 5, 5));
         }
+        g.setComposite(old);
     }
 
-    private void moveMotes() {
-        for (double[] m : motes) {
-            m[1] -= m[2];
-            if (m[1] < 0) {
-                m[1] = 1;
-                m[0] = rnd.nextDouble();
-            }
-        }
-    }
-
-    private void paintPanel(Graphics2D g) {
-        int px = PANEL_X;
-        int py = panelTop(getHeight());
-        int pw = PANEL_W;
-        int ph = PANEL_H;
+    private void paintPanel(Graphics2D g, Rectangle p) {
+        int px = p.x, py = p.y, pw = p.width, ph = p.height;
         Line line = lines.get(index);
-
-        RoundRectangle2D shape = new RoundRectangle2D.Double(px, py, pw, ph, 22, 22);
-        g.setPaint(new GradientPaint(px, py, new Color(14, 30, 84, 226), px, py + ph, new Color(6, 12, 42, 236)));
-        g.fill(shape);
-        g.setColor(new Color(60, 190, 255, 45));
-        g.setStroke(new BasicStroke(9f));
-        g.draw(shape);
-        g.setColor(CYAN);
-        g.setStroke(new BasicStroke(2f));
-        g.draw(shape);
-
-        g.setColor(GOLD);
-        g.setStroke(new BasicStroke(2.5f));
-        g.drawLine(px + 12, py + 40, px + 12, py + 12);
-        g.drawLine(px + 12, py + 12, px + 40, py + 12);
-        g.drawLine(px + pw - 12, py + ph - 40, px + pw - 12, py + ph - 12);
-        g.drawLine(px + pw - 12, py + ph - 12, px + pw - 40, py + ph - 12);
-
-        // Nameplate, then the expression tag, then the sound wave in the space left before SKIP.
         boolean eliSpeaks = line.speaker == Speaker.ELI;
-        String name = eliSpeaks ? "ELI REYES" : "NOVA";
-        Color nameColor = eliSpeaks ? GOLD : CYAN;
-        g.setFont(NAME_FONT);
-        int pillW = g.getFontMetrics().stringWidth(name) + 28;
-        int pillX = px + 22;
-        int pillY = py + 16;
-        g.setColor(new Color(10, 26, 70, 235));
-        g.fillRoundRect(pillX, pillY, pillW, 30, 14, 14);
-        g.setColor(nameColor);
+        Color accent = eliSpeaks ? GOLD : CYAN;
+        double pulse = 0.6 + 0.4 * Math.sin(frame * 0.12);
+
+        Composite old = g.getComposite();
+        g.setComposite(composite(sceneAlpha * panelReveal));
+        int lift = (int) ((1 - panelReveal) * 14);
+        g.translate(0, lift);
+
+        RoundRectangle2D shape = new RoundRectangle2D.Double(px, py, pw, ph, 18, 18);
+
+        for (int i = 3; i >= 1; i--) {
+            g.setColor(new Color(70, 200, 255, 10 * i));
+            g.setStroke(new BasicStroke(2f + i * 3f));
+            g.draw(shape);
+        }
+
+        g.setPaint(new GradientPaint(px, py, new Color(10, 26, 78, 214), px, py + ph, new Color(4, 10, 38, 232)));
+        g.fill(shape);
+
+        Shape oc = g.getClip();
+        g.clip(shape);
+        g.setColor(new Color(120, 220, 255, 9));
+        for (int y = py + (frame % 4); y < py + ph; y += 4) g.fillRect(px, y, pw, 1);
+        int sweepX = px - 140 + (int) ((frame * 2) % (pw + 280));
+        g.setPaint(new LinearGradientPaint(sweepX - 80, 0, sweepX + 80, 0, new float[]{0f, 0.5f, 1f},
+                new Color[]{new Color(120, 230, 255, 0), new Color(120, 230, 255, 26), new Color(120, 230, 255, 0)}));
+        g.fillRect(px, py, pw, ph);
+        g.setClip(oc);
+
+        g.setColor(new Color(170, 235, 255, 70));
+        g.drawLine(px + 18, py + 1, px + pw - 18, py + 1);
         g.setStroke(new BasicStroke(1.6f));
-        g.drawRoundRect(pillX, pillY, pillW, 30, 14, 14);
-        g.drawString(name, pillX + 14, pillY + 21);
+        g.setColor(new Color(80, 215, 255, 200));
+        g.draw(shape);
+        g.setStroke(new BasicStroke(2.4f));
+        g.setColor(accent);
+        bracket(g, px + 8, py + 8, 1, 1);
+        bracket(g, px + pw - 8, py + 8, -1, 1);
+        bracket(g, px + 8, py + ph - 8, 1, -1);
+        bracket(g, px + pw - 8, py + ph - 8, -1, -1);
+
+        g.setFont(NAME_FONT);
+        FontMetrics fm = g.getFontMetrics();
+        String name = eliSpeaks ? "ELI REYES" : "NOVA";
+        int pillX = px + 22, pillY = py + 16, pillH = 32;
+        int pillW = fm.stringWidth(name) + 46;
+        g.setColor(new Color(8, 22, 64, 235));
+        g.fillRoundRect(pillX, pillY, pillW, pillH, 16, 16);
+        g.setColor(accent);
+        g.setStroke(new BasicStroke(1.5f));
+        g.drawRoundRect(pillX, pillY, pillW, pillH, 16, 16);
+        g.setColor(withAlpha(accent, (int) (120 + 110 * pulse)));
+        g.fill(new Ellipse2D.Double(pillX + 12, pillY + 12, 8, 8));
+        g.setColor(accent);
+        g.drawString(name, pillX + 28, pillY + 22);
 
         g.setFont(TAG_FONT);
         String tag = "[" + line.expression.name().toLowerCase(Locale.ROOT) + "]";
         int tagX = pillX + pillW + 12;
-        g.setColor(new Color(150, 220, 255, 220));
+        g.setColor(new Color(150, 200, 255, 220));
         g.drawString(tag, tagX, pillY + 21);
         int tagEnd = tagX + g.getFontMetrics().stringWidth(tag);
 
-        int waveX = tagEnd + 16;
-        int waveEnd = px + pw - 112;
-        if (waveEnd - waveX >= 60) drawWave(g, waveX, pillY + 4, waveEnd - waveX, 22, nameColor);
+        int waveX = tagEnd + 16, waveEnd = px + pw - 140;
+        if (waveEnd - waveX >= 60) drawWave(g, waveX, pillY + pillH / 2, waveEnd - waveX, 24, accent);
 
-        // Dialogue text, highlighted and typed out.
-        int maxW = pw - 48;
+        g.setComposite(composite(sceneAlpha * panelReveal * lineFade));
+        paintText(g, line, px, py, pw);
+        g.setComposite(composite(sceneAlpha * panelReveal));
+
+        if (!typing && !waitingForChoice && !closing) {
+            g.setFont(HINT_FONT);
+            g.setColor(new Color(150, 220, 255, (int) (140 + 80 * pulse)));
+            g.drawString("CLICK / ENTER TO CONTINUE", px + 26, py + ph - 22);
+        }
+
+        g.translate(0, -lift);
+        g.setComposite(old);
+    }
+
+    /** Dialogue text, typed out. The newest few letters are slightly dimmer so typing feels smooth. */
+    private void paintText(Graphics2D g, Line line, int px, int py, int pw) {
+        int textX = px + 28;
+        int maxW = pw - 56;
         g.setFont(BODY_FONT);
         List<String> wrapped = wrap(line.text, g.getFontMetrics(), maxW);
-        if (wrapped.size() > 4) {
+        int lineH = 28;
+        if (wrapped.size() > 3) {
             g.setFont(SMALL_BODY_FONT);
             wrapped = wrap(line.text, g.getFontMetrics(), maxW);
+            lineH = 25;
         }
         FontMetrics fm = g.getFontMetrics();
-        int textX = px + 24;
-        int y = py + 72;
+        int y = py + 84;
         int remaining = charPos;
         for (String ln : wrapped) {
             if (remaining <= 0) break;
-            String part = ln.substring(0, Math.min(ln.length(), remaining));
-            drawHighlighted(g, fm, part, textX, y);
+            int take = Math.min(ln.length(), remaining);
+            String part = ln.substring(0, take);
+            if (typing && take > 6) {
+                String solid = part.substring(0, part.length() - 6);
+                drawHighlighted(g, fm, solid, textX, y);
+                g.setColor(new Color(TEXT.getRed(), TEXT.getGreen(), TEXT.getBlue(), 150));
+                g.drawString(part.substring(part.length() - 6), textX + fm.stringWidth(solid), y);
+            } else {
+                drawHighlighted(g, fm, part, textX, y);
+            }
             remaining -= ln.length() + 1;
-            y += 25;
-        }
-
-        if (!typing && !waitingForChoice && !closing) {
-            drawGlowArrow(g, px + pw - 36, py + ph - 30);
-            g.setFont(HINT_FONT);
-            g.setColor(new Color(150, 220, 255, 200));
-            String hint = "CLICK / ENTER";
-            int hw = g.getFontMetrics().stringWidth(hint);
-            g.drawString(hint, px + pw - 52 - hw, py + ph - 24);
+            y += lineH;
         }
     }
 
-    private void drawWave(Graphics2D g, int x, int y, int w, int h, Color color) {
-        int bars = Math.max(10, w / 6);
+    private void drawWave(Graphics2D g, int x, int yc, int w, int h, Color color) {
+        int bars = Math.max(10, w / 7);
         int step = w / bars;
         for (int i = 0; i < bars; i++) {
             double amp;
             if (speakingNow) {
-                double wobble = 0.5 + 0.5 * Math.sin(frame * 0.5 + i * 0.9) * Math.cos(frame * 0.23 + i * 0.37);
-                amp = 0.15 + 0.85 * Math.abs(wobble) * (0.25 + 0.75 * smoothed);
+                double wobble = 0.5 + 0.5 * Math.sin(frame * 0.45 + i * 0.8) * Math.cos(frame * 0.21 + i * 0.37);
+                amp = 0.12 + 0.88 * Math.abs(wobble) * (0.3 + 0.7 * smoothed);
             } else {
-                amp = 0.1;
+                amp = 0.12 + 0.08 * Math.sin(frame * 0.08 + i * 0.5);
             }
             int bh = Math.max(3, (int) (h * Math.min(1, amp)));
-            g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), speakingNow ? 230 : 90));
-            g.fillRoundRect(x + i * step, y + (h - bh) / 2, 3, bh, 3, 3);
+            g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), speakingNow ? 230 : 100));
+            g.fill(new RoundRectangle2D.Double(x + i * step, yc - bh / 2.0, 3.5, bh, 3, 3));
         }
     }
 
-    private void drawGlowArrow(Graphics2D g, int cx, int cy) {
-        double pulse = 0.5 + 0.5 * Math.sin(frame * 0.2);
-        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx, cy), 18f, new float[]{0f, 1f},
-                new Color[]{new Color(70, 220, 255, (int) (110 * pulse) + 30), new Color(70, 220, 255, 0)}));
-        g.fillOval(cx - 18, cy - 18, 36, 36);
-        g.setColor(new Color(160, 240, 255, (int) (120 + 110 * pulse)));
-        g.fillPolygon(new Polygon(new int[]{cx - 6, cx - 6, cx + 7}, new int[]{cy - 7, cy + 7, cy}, 3));
+    private static void bracket(Graphics2D g, int x, int y, int dx, int dy) {
+        int c = 24;
+        g.drawLine(x, y, x + dx * c, y);
+        g.drawLine(x, y, x, y + dy * c);
     }
 
     private void drawHighlighted(Graphics2D g, FontMetrics fm, String part, int x, int y) {
@@ -584,7 +677,15 @@ public class DialogueBox extends JPanel {
         return out;
     }
 
-    private static AlphaComposite alpha(float a) {
+    private static AlphaComposite composite(float a) {
         return AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0f, Math.min(1f, a)));
+    }
+
+    private static Color alpha(Color c, int a) {
+        return new Color(c.getRed(), c.getGreen(), c.getBlue(), Math.max(0, Math.min(255, a)));
+    }
+
+    private static Color withAlpha(Color c, int a) {
+        return alpha(c, a);
     }
 }

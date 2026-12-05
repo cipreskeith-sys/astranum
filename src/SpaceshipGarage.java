@@ -77,6 +77,12 @@ public class SpaceshipGarage extends JPanel {
         int getBestScore();
         default int getStars() { return 0; }
         int getPilotLevel();
+        default String getDisplayName() { return getUsername(); }
+        default int getAvatar() { return 0; }
+        default int getFrame() { return 0; }
+        default int getPilotTitle() { return 0; }
+        default int getTheme() { return 0; }
+        default String getRankTitle() { return "CADET"; }
         /** Progress to next pilot level, 0.0 - 1.0 */
         double getLevelProgress();
         void onHome();
@@ -262,6 +268,14 @@ public class SpaceshipGarage extends JPanel {
     public static int[] getEquippedStats(String username, boolean guest) {
         GarageData d = GarageData.load(username, guest);
         ShipDef s = shipById(d.getEquipped());
+        int[] r = new int[4];
+        for (Stat st : Stat.values()) r[st.ordinal()] = d.statValue(s, st);
+        return r;
+    }
+
+    /** Stats of any ship for a player, including that player's upgrades. */
+    public static int[] statsFor(String username, boolean guest, ShipDef s) {
+        GarageData d = GarageData.load(username, guest);
         int[] r = new int[4];
         for (Stat st : Stat.values()) r[st.ordinal()] = d.statValue(s, st);
         return r;
@@ -662,25 +676,23 @@ public class SpaceshipGarage extends JPanel {
     private void drawTopBar(Graphics2D g) {
         Path2D plate = chamfer(14, 10, 420, 84, 16);
         hudPanel(g, plate, plate.getBounds2D(), new Color(50, 160, 255));
-        drawAvatar(g, 62, 52, 32);
+        boolean signed = !host.isGuest();
+        Color th = signed ? PilotArt.theme(host.getTheme()) : new Color(170, 190, 230);
+        if (signed) PilotArt.drawPortrait(g, host.getAvatar(), host.getFrame(), th, 62, 52, 32);
+        else drawAvatar(g, 62, 52, 32);
 
-        String name = host.isGuest() ? "GUEST PILOT" : String.valueOf(host.getUsername()).toUpperCase();
+        String name = signed ? host.getDisplayName() : "GUEST PILOT";
         g.setFont(font(Font.BOLD, 22));
         FontMetrics fm = g.getFontMetrics();
         while (name.length() > 3 && fm.stringWidth(name) > 290) name = name.substring(0, name.length() - 2) + "\u2026";
         g.setColor(Color.WHITE);
         g.drawString(name, 112, 46);
-        g.setFont(font(Font.BOLD, 15));
-        g.setColor(new Color(170, 215, 255));
-        g.drawString("Lv. " + host.getPilotLevel(), 112, 72);
-        double prog = Math.max(0, Math.min(1, host.getLevelProgress()));
-        g.setColor(new Color(0, 0, 0, 160));
-        g.fill(new RoundRectangle2D.Double(165, 61, 250, 10, 10, 10));
-        g.setPaint(new GradientPaint(165, 0, new Color(40, 190, 255), 415, 0, new Color(120, 240, 255)));
-        g.fill(new RoundRectangle2D.Double(165, 61, 250 * prog, 10, 10, 10));
-        g.setColor(alpha(new Color(120, 200, 255), 150));
-        g.setStroke(new BasicStroke(1f));
-        g.draw(new RoundRectangle2D.Double(165, 61, 250, 10, 10, 10));
+        g.setFont(font(Font.BOLD, 13));
+        g.setColor(th);
+        g.drawString(signed ? PilotArt.TITLES[host.getPilotTitle()] : "NO ACCOUNT", 112, 66);
+        g.setFont(font(Font.PLAIN, 11));
+        g.setColor(new Color(170, 190, 230));
+        g.drawString("RANK: " + (signed ? host.getRankTitle().toUpperCase() : "CADET"), 112, 82);
 
         pill(g, 744, 20, 145, "BEST SCORE", fmt(host.getBestScore()), 0);
         pill(g, 900, 20, 160, "COINS", fmt(host.getCoins()), 1);

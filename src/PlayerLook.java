@@ -13,10 +13,10 @@ final class PlayerLook {
     // indexes into v[]
     static final int ID = 0, AVATAR = 1, PATTERN = 2, ACCENT = 3, HELMET = 4, HELMET_COL = 5, BACKPACK = 6,
         ANTENNA = 7, BADGE = 8, BODY = 9, SKIN = 10, FLAME = 11, TRAIL = 12, PARTICLE = 13, GLOW = 14,
-        SUIT_STYLE = 15, GARAGE = 16, COUNT = 17;
+        SUIT_STYLE = 15, GARAGE = 16, SHIP = 17, COUNT = 18;
     static final String[] KEYS = {"id","avatar","pattern","accent","helmet","helmetCol","backpack","antenna",
-        "badge","body","skin","flame","trail","particle","glow","suitStyle","garage"};
-    static final int[] LIMIT = {6,6,5,6,4,8,4,4,5,8,5,4,8,4,4,4,2};
+        "badge","body","skin","flame","trail","particle","glow","suitStyle","garage","ship"};
+    static final int[] LIMIT = {6,6,5,6,4,8,4,4,5,8,5,4,8,4,4,4,2,5};
 
     static final Color[] IDENTITY = {
         new Color(20,205,255), new Color(255,150,60), new Color(90,230,140),
@@ -42,6 +42,8 @@ final class PlayerLook {
     static final String[] BADGES = {"NONE","STAR","PLANET","BOLT","HEART"};
     static final String[] SKINS = {"STANDARD","STRIPES","FLAME DECAL","STARS","CHECKER"};
     static final String[] SHIP_MODE = {"CUSTOM ROCKET","GARAGE SHIP"};
+    static final String[] SHIP_NAMES = {"FALCON","EAGLE","RACER","DEFENDER","DRIFTER"};
+    static SpaceshipGarage.ShipDef shipDef(int i){ return SpaceshipGarage.CATALOG.get(Math.max(0, Math.min(SHIP_NAMES.length - 1, i))); }
     static final String[] FLAME_NAMES = {"CLASSIC","PLASMA","TOXIC","VIOLET"};
     static final String[] PARTICLES = {"DOTS","SPARKS","STARS","BUBBLES"};
     static final String[] GLOWS = {"OFF","SOFT","IDENTITY","PULSE"};

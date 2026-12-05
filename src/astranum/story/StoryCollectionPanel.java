@@ -151,7 +151,7 @@ public class StoryCollectionPanel extends JPanel {
     /** One guide for the whole screen: NOVA names the next objective, or the ending once all eight are recovered. */
     private void drawNovaBar(Graphics2D g) {
         panel(g, 18, 418, 1064, 150, new Color(10, 14, 53, 242), new Color(84, 83, 211));
-        drawAstronaut(g, 34, 432, 0.9, progress.isComplete());
+        NovaPortrait.draw(g, 82, 482, 34, System.nanoTime() / 16_666_667L);
         g.setFont(new Font("Arial", Font.BOLD, 16));
         g.setColor(GOLD);
         g.drawString("NOVA", 210, 452);
@@ -324,40 +324,6 @@ public class StoryCollectionPanel extends JPanel {
         g.setColor(new Color(40, 52, 88));
         g.fillOval(cx - 3, cy + 5, 6, 6);
         g.fillRect(cx - 1, cy + 9, 2, 6);
-    }
-
-    private void drawAstronaut(Graphics2D g, int x, int y, double scale, boolean happy) {
-        Graphics2D a = (Graphics2D) g.create();
-        a.translate(x, y);
-        a.scale(scale, scale);
-        a.setColor(new Color(115, 205, 255, 100));
-        a.fillOval(4, 6, 90, 88);
-        a.setPaint(new GradientPaint(26, 45, new Color(255, 255, 255), 75, 96, new Color(75, 147, 244)));
-        a.fillRoundRect(24, 48, 52, 48, 20, 20);
-        a.setColor(new Color(30, 81, 173));
-        a.fillRoundRect(13, 59, 17, 31, 8, 8);
-        a.fillRoundRect(70, 59, 17, 31, 8, 8);
-        a.setColor(new Color(220, 238, 255));
-        a.fillOval(15, 5, 72, 67);
-        a.setPaint(new GradientPaint(24, 24, new Color(33, 75, 150), 75, 57, new Color(9, 20, 60)));
-        a.fillOval(24, 15, 54, 48);
-        a.setColor(new Color(160, 228, 255, 160));
-        a.fillOval(32, 21, 17, 8);
-        a.setColor(Color.WHITE);
-        a.fillOval(43, 30, 5, 7);
-        a.fillOval(60, 30, 5, 7);
-        a.setColor(new Color(20, 32, 70));
-        a.fillOval(45, 32, 2, 3);
-        a.fillOval(62, 32, 2, 3);
-        a.setColor(new Color(246, 139, 154));
-        a.fillOval(38, 42, 10, 5);
-        a.fillOval(61, 42, 10, 5);
-        a.setColor(new Color(145, 55, 74));
-        if (happy) a.drawArc(49, 38, 13, 12, 200, 140);
-        else a.drawLine(51, 45, 60, 45);
-        a.setColor(CYAN);
-        a.fillOval(30, 75, 12, 12);
-        a.dispose();
     }
 
     private void panel(Graphics2D g, int x, int y, int w, int h, Color fill, Color edge) {
